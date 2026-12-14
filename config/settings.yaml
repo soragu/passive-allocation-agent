@@ -1,0 +1,46 @@
+# 被动配置助手 · 运行配置
+#
+# 权重合计必须 = 100%，否则 report 的「诊断」会报 weights_not_100 且不出交易清单。
+# 现金用保留符号 "cash" 表达，它是平衡项，不会被下「卖出」订单。
+#
+# 注意：ETF 一手 = 100 份。像 511010（国债ETF，约 142 元/份）一手就要 1.4 万，
+# 小账户的缺口可能不足一手，导致「漂移超阈值但无法按整手成交」。示例用低价 ETF。
+
+cash: 10000
+
+target:
+  - symbol: "510300"
+    name: "沪深300ETF"
+    asset_class: equity
+    tier: core
+    weight: 0.40
+  - symbol: "510500"
+    name: "中证500ETF"
+    asset_class: equity
+    tier: core
+    weight: 0.30
+  - symbol: "510880"
+    name: "中证红利ETF"
+    asset_class: equity
+    tier: core
+    weight: 0.20
+  - symbol: "cash"
+    name: "现金"
+    asset_class: cash
+    tier: core
+    weight: 0.10
+
+holdings:
+  "510300": 3000
+  "510500": 1000
+  "510880": 2000
+
+policy:
+  threshold: 0.05      # 漂移阈值（占总资产）
+  min_trade: 1000      # 最小交易额（元）
+  lot: 100             # 一手份额
+  core_min: 0.70
+  sat_max: 0.30
+
+output: runs/report.md
+cache_dir: cache/price
