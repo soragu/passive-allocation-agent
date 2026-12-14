@@ -1,0 +1,233 @@
+"""Oracle 持久化层（ASHARE schema）。
+
+职责：建表、读写输入（现金/目标配置/持仓）、写行情、记录 run 与订单。
+连接参数取自环境变量：
+    ASHARE_DB_USER / ASHARE_DB_PASSWORD / ASHARE_DB_DSN
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sys
+from datetime import date, datetime
+from pathlib import Path
+
+import oracledb
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parent.parent
+SCHEMA_SQL = ROOT / "sql" / "01_schema.sql"
+CASH = "cash"
+
+
+def connect(user: str | None = None, password: str | None = None,
+            dsn: str | None = None):
+    user = user or os.environ.get("ASHARE_DB_USER", "ashare")
+    password = password or os.environ.get("ASHARE_DB_PASSWORD", "")
+    dsn = dsn or os.environ.get("ASHARE_DB_DSN", "127.0.0.1:1521/FREEPDB1")
+    if not password:
+        raise RuntimeError("ASHARE_DB_PASSWORD is not set")
+    return oracledb.connect(user=user, password=password, dsn=dsn)
+
+
+def split_statements(text: str) -> list[str]:
+    """把 schema 文件切成单条 SQL 语句（按 ';'）。
+
+    文件里没有 PL/SQL 块，也没有含分号的字符串字面量，所以按 ';' 切是安全的。
+    """
+    parts = [p.strip() for p in text.split(";")]
+    return [p for p in parts if p]
+
+
+def snapshot_hash(cash: float, target_rows: list[dict], holdings: dict[str, float],
+                  prices: dict[str, float]) -> str:
+    """输入快照哈希：同输入必同哈希，与字典/行顺序无关。"""
+    payload = {
+        "cash": round(float(cash), 6),
+        "target": sorted([[t["symbol"], round(float(t["weight"]), 6)] for t in target_rows]),
+        "holdings": sorted([[k, round(float(v), 6)] for k, v in holdings.items()]),
+        "prices": sorted([[k, round(float(v), 6)] for k, v in prices.items()]),
+    }
+    blob = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+class Repo:
+    def __init__(self, conn):
+        self.conn = conn
+
+    # ---------------------------------------------------------------- schema
+    def ensure_schema(self) -> int:
+        """逐条执行 schema 语句；ORA-00955（对象已存在）视为成功，保证可重跑。"""
+        stmts = split_statements(SCHEMA_SQL.read_text(encoding="utf-8"))
+        executed = 0
+        with self.conn.cursor() as cur:
+            for stmt in stmts:
+                try:
+                    cur.execute(stmt)
+                    executed += 1
+                except oracledb.DatabaseError as e:
+                    code = e.args[0].code if e.args else None
+                    if code == 955:          # ORA-00955: name is already used
+                        continue
+                    raise
+        self.conn.commit()
+        return executed
+
+    def tables(self) -> list[str]:
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT table_name FROM user_tables ORDER BY table_name")
+            return [r[0] for r in cur]
+
+    # ---------------------------------------------------------------- inputs
+    def load_inputs(self, scope: str = "default"):
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT CASH_BALANCE FROM ACCOUNT WHERE ID = 1")
+            row = cur.fetchone()
+            cash = float(row[0]) if row else 0.0
+
+            cur.execute("""
+                SELECT t.SYMBOL, e.NAME, e.ASSET_CLASS, e.TIER, t.WEIGHT
+                  FROM TARGET_ALLOC t
+                  LEFT JOIN ETF e ON e.SYMBOL = t.SYMBOL
+                 WHERE t.SCOPE = :1
+                 ORDER BY t.SYMBOL
+            """, [scope])
+            target = [dict(symbol=r[0], name=r[1] or r[0],
+                           asset_class=r[2] or "equity", tier=r[3] or "core",
+                           weight=float(r[4])) for r in cur]
+
+            cur.execute("SELECT SYMBOL, SHARES FROM HOLDINGS ORDER BY SYMBOL")
+            holdings = {r[0]: float(r[1]) for r in cur}
+        return cash, target, holdings
+
+    def save_inputs(self, cash: float, target: list[dict],
+                    holdings: dict[str, float], scope: str = "default") -> None:
+        with self.conn.cursor() as cur:
+            etf_rows = [dict(symbol=t["symbol"], name=t.get("name", t["symbol"]),
+                             asset_class=t.get("asset_class", "equity"),
+                             tier=t.get("tier", "core"))
+                        for t in target if t["symbol"] != CASH]
+            if etf_rows:
+                cur.executemany("""
+                    MERGE INTO ETF t
+                    USING (SELECT :symbol AS SYMBOL, :name AS NAME,
+                                  :asset_class AS ASSET_CLASS, :tier AS TIER FROM dual) s
+                       ON (t.SYMBOL = s.SYMBOL)
+                    WHEN MATCHED THEN
+                        UPDATE SET t.NAME = s.NAME, t.ASSET_CLASS = s.ASSET_CLASS, t.TIER = s.TIER
+                    WHEN NOT MATCHED THEN
+                        INSERT (SYMBOL, NAME, ASSET_CLASS, TIER)
+                        VALUES (s.SYMBOL, s.NAME, s.ASSET_CLASS, s.TIER)
+                """, etf_rows)
+
+            cur.execute("DELETE FROM TARGET_ALLOC WHERE SCOPE = :1", [scope])
+            cur.executemany(
+                "INSERT INTO TARGET_ALLOC (SCOPE, SYMBOL, WEIGHT) VALUES (:1, :2, :3)",
+                [(scope, t["symbol"], float(t["weight"])) for t in target])
+
+            cur.execute("DELETE FROM HOLDINGS")
+            if holdings:
+                cur.executemany(
+                    "INSERT INTO HOLDINGS (SYMBOL, SHARES) VALUES (:1, :2)",
+                    [(k, float(v)) for k, v in holdings.items()])
+
+            cur.execute("""
+                MERGE INTO ACCOUNT t
+                USING (SELECT 1 AS ID, :cash AS CASH FROM dual) s
+                   ON (t.ID = s.ID)
+                WHEN MATCHED THEN
+                    UPDATE SET t.CASH_BALANCE = s.CASH, t.UPDATED_AT = SYSTIMESTAMP
+                WHEN NOT MATCHED THEN
+                    INSERT (ID, CASH_BALANCE) VALUES (1, s.CASH)
+            """, dict(cash=float(cash)))
+        self.conn.commit()
+
+    # ---------------------------------------------------------------- prices
+    def merge_prices(self, symbol: str, df: pd.DataFrame) -> int:
+        rows = [dict(symbol=symbol, trade_date=_as_date(d), close=float(c))
+                for d, c in zip(df["date"], df["close"])]
+        with self.conn.cursor() as cur:
+            cur.executemany("""
+                MERGE INTO PRICE_DAILY t
+                USING (SELECT :symbol AS SYMBOL, :trade_date AS TRADE_DATE,
+                              :close AS CLOSE FROM dual) s
+                   ON (t.SYMBOL = s.SYMBOL AND t.TRADE_DATE = s.TRADE_DATE)
+                WHEN MATCHED THEN
+                    UPDATE SET t.CLOSE = s.CLOSE
+                WHEN NOT MATCHED THEN
+                    INSERT (SYMBOL, TRADE_DATE, CLOSE)
+                    VALUES (s.SYMBOL, s.TRADE_DATE, s.CLOSE)
+            """, rows)
+        self.conn.commit()
+        return len(rows)
+
+    def price_rows(self, symbol: str) -> int:
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM PRICE_DAILY WHERE SYMBOL = :1", [symbol])
+            return int(cur.fetchone()[0])
+
+    # ---------------------------------------------------------------- run/orders
+    def save_run(self, run_id: str, data_date: str, status: str,
+                 snap_hash: str, strategy_version: str) -> None:
+        with self.conn.cursor() as cur:
+            cur.execute("""
+                MERGE INTO RUN t
+                USING (SELECT :run_id AS RUN_ID FROM dual) s
+                   ON (t.RUN_ID = s.RUN_ID)
+                WHEN MATCHED THEN
+                    UPDATE SET t.DATA_DATE = :data_date, t.STATUS = :status,
+                               t.SNAPSHOT_HASH = :snap, t.STRATEGY_VERSION = :sv
+                WHEN NOT MATCHED THEN
+                    INSERT (RUN_ID, DATA_DATE, STATUS, SNAPSHOT_HASH, STRATEGY_VERSION)
+                    VALUES (:run_id, :data_date, :status, :snap, :sv)
+            """, dict(run_id=run_id, data_date=data_date, status=status,
+                      snap=snap_hash, sv=strategy_version))
+        self.conn.commit()
+
+    def save_orders(self, run_id: str, orders) -> int:
+        with self.conn.cursor() as cur:
+            cur.execute("DELETE FROM REBALANCE_LOG WHERE RUN_ID = :1", [run_id])
+            if orders:
+                cur.executemany("""
+                    INSERT INTO REBALANCE_LOG (RUN_ID, SYMBOL, ACTION, VALUE, SHARES, FILLED)
+                    VALUES (:1, :2, :3, :4, :5, :6)
+                """, [(run_id, o.symbol, o.action, float(o.value),
+                       float(o.shares), float(o.filled)) for o in orders])
+        self.conn.commit()
+        return len(orders)
+
+
+def _as_date(value) -> date:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if hasattr(value, "date"):
+        return value.date()
+    return date.fromisoformat(str(value)[:10])
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description="ASHARE schema 工具")
+    ap.add_argument("--ensure-schema", action="store_true", help="建表（幂等）")
+    ap.add_argument("--list-tables", action="store_true")
+    args = ap.parse_args(argv)
+
+    conn = connect()
+    repo = Repo(conn)
+    try:
+        if args.ensure_schema:
+            n = repo.ensure_schema()
+            print(f"schema ensured ({n} blocks)")
+        if args.list_tables or args.ensure_schema:
+            print("tables:", ", ".join(repo.tables()))
+    finally:
+        conn.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
