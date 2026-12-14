@@ -1,0 +1,255 @@
+{
+  "meta": {
+    "start": "2025-12-01",
+    "end": "2026-12-11",
+    "periods": 50,
+    "codes": 1103,
+    "universe": "主板+创业板, 剔除ST, 价格>=2, 流通市值>=40亿, 当日成交额>=0.8亿, 取成交额前1200",
+    "cost_bps": 35,
+    "caveat": "股票池为当前存活名单（无历史成分/退市股），存在幸存者偏差"
+  },
+  "benchmark_hs300": -0.1282,
+  "baseline": {
+    "n": 250,
+    "mean": -0.00669,
+    "median": -0.01945,
+    "win": 0.384,
+    "avg_win": 0.08917,
+    "avg_loss": -0.06644,
+    "payoff": 1.34,
+    "std": 0.09956,
+    "total": -0.94293,
+    "stopped_share": 0.248,
+    "per_week": -0.00669
+  },
+  "E2_fill_assumption": {
+    "t_close": {
+      "n": 250,
+      "mean": -0.01793,
+      "median": -0.03277,
+      "win": 0.344,
+      "avg_win": 0.08995,
+      "avg_loss": -0.0745,
+      "payoff": 1.21,
+      "std": 0.10147,
+      "total": -0.99689,
+      "stopped_share": 0.324,
+      "per_week": -0.01793
+    },
+    "t1_open": {
+      "n": 250,
+      "mean": -0.00669,
+      "median": -0.01945,
+      "win": 0.384,
+      "avg_win": 0.08917,
+      "avg_loss": -0.06644,
+      "payoff": 1.34,
+      "std": 0.09956,
+      "total": -0.94293,
+      "stopped_share": 0.248,
+      "per_week": -0.00669
+    },
+    "t1_vwap": {
+      "n": 250,
+      "mean": -0.00986,
+      "median": -0.01911,
+      "win": 0.36,
+      "avg_win": 0.08069,
+      "avg_loss": -0.06079,
+      "payoff": 1.33,
+      "std": 0.08901,
+      "total": -0.96826,
+      "stopped_share": 0.212,
+      "per_week": -0.00986
+    }
+  },
+  "E7_stop_atr": {
+    "1.5": {
+      "n": 250,
+      "mean": -0.00644,
+      "median": -0.0262,
+      "win": 0.36,
+      "avg_win": 0.09191,
+      "avg_loss": -0.06176,
+      "payoff": 1.49,
+      "std": 0.09533,
+      "total": -0.93161,
+      "stopped_share": 0.396,
+      "per_week": -0.00644
+    },
+    "2.0": {
+      "n": 250,
+      "mean": -0.00669,
+      "median": -0.01945,
+      "win": 0.384,
+      "avg_win": 0.08917,
+      "avg_loss": -0.06644,
+      "payoff": 1.34,
+      "std": 0.09956,
+      "total": -0.94293,
+      "stopped_share": 0.248,
+      "per_week": -0.00669
+    },
+    "2.5": {
+      "n": 250,
+      "mean": -0.00628,
+      "median": -0.01798,
+      "win": 0.396,
+      "avg_win": 0.0882,
+      "avg_loss": -0.06822,
+      "payoff": 1.29,
+      "std": 0.10212,
+      "total": -0.94137,
+      "stopped_share": 0.144,
+      "per_week": -0.00628
+    },
+    "0.0": {
+      "n": 250,
+      "mean": -0.0052,
+      "median": -0.01491,
+      "win": 0.408,
+      "avg_win": 0.08679,
+      "avg_loss": -0.0686,
+      "payoff": 1.27,
+      "std": 0.10403,
+      "total": -0.92805,
+      "stopped_share": 0.0,
+      "per_week": -0.0052
+    }
+  },
+  "E5_random_admission": {
+    "strategy_weekly_mean": -0.00669,
+    "random_mean": -0.00294,
+    "random_p5": -0.00983,
+    "random_p95": 0.00389,
+    "random_n": 200,
+    "pct_of_random_below_strategy": 0.2
+  },
+  "E3_purge_gap": {
+    "0": {
+      "folds": 7,
+      "mean": -0.0345,
+      "win": 0.2762
+    },
+    "5": {
+      "folds": 7,
+      "mean": -0.03438,
+      "win": 0.2762
+    },
+    "10": {
+      "folds": 7,
+      "mean": -0.03438,
+      "win": 0.2762
+    },
+    "20": {
+      "folds": 7,
+      "mean": -0.0345,
+      "win": 0.2762
+    }
+  },
+  "E4_param_count": {
+    "1": {
+      "best_params": {
+        "atr_mult": 2.5
+      },
+      "is_mean": 0.00896,
+      "oos_mean": -0.02385,
+      "gap": 0.03281,
+      "trials": 3
+    },
+    "2": {
+      "best_params": {
+        "atr_mult": 2.5,
+        "topn": 7
+      },
+      "is_mean": 0.00998,
+      "oos_mean": -0.01769,
+      "gap": 0.02767,
+      "trials": 6
+    },
+    "3": {
+      "best_params": {
+        "atr_mult": 2.5,
+        "topn": 7,
+        "min_amt20": 300000000.0
+      },
+      "is_mean": 0.01398,
+      "oos_mean": -0.0153,
+      "gap": 0.02928,
+      "trials": 18
+    },
+    "4": {
+      "best_params": {
+        "atr_mult": 2.5,
+        "topn": 5,
+        "min_amt20": 300000000.0,
+        "w_mom": 1.5
+      },
+      "is_mean": 0.01903,
+      "oos_mean": -0.01974,
+      "gap": 0.03877,
+      "trials": 54
+    }
+  },
+  "IC": {
+    "fwd5": {
+      "n_periods": 49,
+      "mean_ic": -0.0207,
+      "std": 0.1883,
+      "ic_ir": -0.11,
+      "t_stat": -0.76,
+      "positive_share": 0.571
+    },
+    "fwd10": {
+      "n_periods": 48,
+      "mean_ic": -0.0272,
+      "std": 0.2035,
+      "ic_ir": -0.134,
+      "t_stat": -0.92,
+      "positive_share": 0.438
+    }
+  },
+  "E8_cost_sensitivity": {
+    "0": {
+      "per_week": -0.00319,
+      "weekly_total": -0.2312,
+      "win": 0.408
+    },
+    "15": {
+      "per_week": -0.00469,
+      "weekly_total": -0.2872,
+      "win": 0.392
+    },
+    "35": {
+      "per_week": -0.00669,
+      "weekly_total": -0.3556,
+      "win": 0.384
+    },
+    "60": {
+      "per_week": -0.00919,
+      "weekly_total": -0.4322,
+      "win": 0.372
+    }
+  },
+  "E9_holding_period": {
+    "hold_5d": {
+      "per_week": -0.00669,
+      "weekly_total": -0.3556,
+      "win": 0.384,
+      "n": 250
+    },
+    "hold_10d": {
+      "per_week": 0.0009,
+      "weekly_total": -0.0986,
+      "win": 0.352,
+      "n": 125
+    }
+  },
+  "E5b_random_zero_cost": {
+    "strategy_per_week": -0.00319,
+    "random_mean": 0.00071,
+    "random_p5": -0.00637,
+    "random_p95": 0.00799,
+    "pct_below": 0.78
+  }
+}

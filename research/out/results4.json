@@ -1,0 +1,53 @@
+{
+  "E1_dca_vs_lump_510300": {
+    "months": 144,
+    "total_invested": 1440000.0,
+    "lump_final": 2073022.0,
+    "dca_final": 1738380.0,
+    "lump_total_ret": 0.4396,
+    "dca_total_ret": 0.2072,
+    "dca_avg_cost": 3.4451,
+    "avg_price": 3.589,
+    "price_max_dd": -0.49256850905712957
+  },
+  "E2_rebalance_annual": {
+    "months": 144,
+    "total_invested": 1440000.0,
+    "annual_rebalance": {
+      "final": 1799557.0,
+      "total_return": 0.2497,
+      "max_dd": -0.0886,
+      "vol_monthly": 0.3784
+    },
+    "no_rebalance": {
+      "final": 1732503.0,
+      "total_return": 0.2031,
+      "max_dd": -0.0952,
+      "vol_monthly": 0.3783
+    }
+  },
+  "E2_rebalance_threshold5": {
+    "final": 1787449.0,
+    "total_return": 0.2413,
+    "max_dd": -0.0925,
+    "vol_monthly": 0.3787
+  },
+  "E3_buy_hold": {
+    "510300": {
+      "cagr": 0.0291,
+      "max_dd": -0.5297
+    },
+    "510500": {
+      "cagr": 0.0352,
+      "max_dd": -0.6577
+    },
+    "510880": {
+      "cagr": 0.078,
+      "max_dd": -0.6696
+    },
+    "513500": {
+      "cagr": 0.1335,
+      "max_dd": -0.297
+    }
+  }
+}
