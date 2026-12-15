@@ -5,8 +5,8 @@
     python src/run.py --config config/settings.yaml --write-db         # 写进 Oracle
     python src/run.py --config config/settings.yaml --source db        # 从 Oracle 读输入
 
-流程：读输入 → 取价格 → plan() → 渲染 → 落盘（并可选写库）。
-取数失败时打印错误并以非零码退出，不写报告。
+流程：读输入 → 取价格 → 质量闸门 → plan() → 渲染 → 落盘（并可选写库）。
+任何一步失败都会中止、写告警、以非零码退出，不产出/不覆盖报告。
 """
 from __future__ import annotations
 
@@ -23,12 +23,14 @@ if str(SRC) not in sys.path:
 import yaml  # noqa: E402
 
 from datasource import EastmoneyPriceSource  # noqa: E402
+from gate import GateIssue, alert_markdown, format_issues, run_gate  # noqa: E402
 from portfolio import plan  # noqa: E402
 from portfolio.models import (CASH, Instrument, Policy, Portfolio,  # noqa: E402
                               TargetWeight)
 from report import render_report  # noqa: E402
 
 ROOT = SRC.parent
+MARKET_INDEX = "000300"
 
 
 def load_config(path: Path) -> dict:
@@ -61,6 +63,23 @@ def policy_version(policy: Policy) -> str:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
 
 
+def _alert(issues: list[GateIssue], out_path: Path) -> int:
+    """写告警文件、打印到 stderr，绝不产出/覆盖报告。返回退出码 2。"""
+    for line in format_issues(issues):
+        print(f"GATE: {line}", file=sys.stderr)
+    alert_path = out_path.parent / "alert.md"
+    try:
+        alert_path.parent.mkdir(parents=True, exist_ok=True)
+        alert_path.write_text(alert_markdown(issues), encoding="utf-8")
+        print(f"alert: {alert_path}", file=sys.stderr)
+    except Exception as e:  # noqa: BLE001
+        print(f"WARN: 写告警文件失败: {e}", file=sys.stderr)
+    if out_path.exists():
+        print(f"report NOT updated; previous file left untouched: {out_path}",
+              file=sys.stderr)
+    return 2
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="生成配置再平衡报告")
     ap.add_argument("--config", default=str(ROOT / "config" / "settings.yaml"))
@@ -78,13 +97,17 @@ def main(argv: list[str] | None = None) -> int:
     cache_dir = Path(cfg.get("cache_dir") or ROOT / "cache" / "price")
 
     conn = repo = None
-    if args.source == "db" or args.write_db:
-        from db import Repo, connect
-        conn = connect()
-        repo = Repo(conn)
-        repo.ensure_schema()
-
     try:
+        if args.source == "db" or args.write_db:
+            try:
+                from db import Repo, connect
+                conn = connect()
+                repo = Repo(conn)
+                repo.ensure_schema()
+            except Exception as e:  # noqa: BLE001
+                return _alert([GateIssue("db_unavailable", None,
+                                         f"{type(e).__name__}: {e}")], out_path)
+
         if args.source == "db":
             cash, rows, holdings = repo.load_inputs()
         else:
@@ -96,43 +119,54 @@ def main(argv: list[str] | None = None) -> int:
 
         target, instruments = build_target(rows)
 
+        source = EastmoneyPriceSource(cache_dir=cache_dir)
+
+        # 预期交易日 = 沪深 300 指数的最新交易日
+        try:
+            index_frame = source.daily_index(MARKET_INDEX)
+            expected_date = index_frame["date"].iloc[-1].strftime("%Y-%m-%d")
+        except Exception as e:  # noqa: BLE001
+            return _alert([GateIssue("calendar_unavailable", MARKET_INDEX,
+                                     f"取不到市场日历: {e}")], out_path)
+
         prices: dict[str, float] = {}
         frames = {}
-        dates: list[str] = []
-        source = EastmoneyPriceSource(cache_dir=cache_dir)
         for symbol in instruments:
             try:
                 frame = source.daily(symbol)
             except Exception as e:  # noqa: BLE001
-                print(f"ERROR: 取不到 {symbol} 的行情：{e}", file=sys.stderr)
-                if out_path.exists():
-                    print(f"ERROR: report NOT updated; previous file left untouched: {out_path}",
-                          file=sys.stderr)
-                return 2
+                return _alert([GateIssue("missing_price", symbol,
+                                         f"取不到行情: {e}")], out_path)
             frames[symbol] = frame
             prices[symbol] = float(frame["close"].iloc[-1])
-            dates.append(frame["date"].iloc[-1].strftime("%Y-%m-%d"))
+
+        issues = run_gate(frames, target, expected_date, symbols=list(instruments))
+        if issues:
+            return _alert(issues, out_path)
 
         portfolio = Portfolio(cash=cash, holdings=holdings)
         result = plan(portfolio, target, prices, instruments, policy)
         total = cash + sum(holdings.get(sym, 0.0) * prices[sym] for sym in prices)
-        data_date = max(dates) if dates else "-"
-        text = render_report(result, instruments, total, data_date)
+        text = render_report(result, instruments, total, expected_date)
+
+        if repo:
+            try:
+                from db import snapshot_hash
+                run_id = f"{expected_date}-rebalance"
+                for symbol, frame in frames.items():
+                    repo.merge_prices(symbol, frame)
+                repo.save_run(run_id, expected_date,
+                              "ok" if result.feasible else "blocked",
+                              snapshot_hash(cash, rows, holdings, prices),
+                              policy_version(policy))
+                repo.save_orders(run_id, result.orders)
+                print(f"db: run {run_id} saved ({len(result.orders)} orders)")
+            except Exception as e:  # noqa: BLE001
+                return _alert([GateIssue("db_unavailable", None,
+                                         f"写库失败: {type(e).__name__}: {e}")], out_path)
 
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(text, encoding="utf-8")
-
-        if repo:
-            from db import snapshot_hash
-            run_id = f"{data_date}-rebalance"
-            for symbol, frame in frames.items():
-                repo.merge_prices(symbol, frame)
-            repo.save_run(run_id, data_date,
-                          "ok" if result.feasible else "blocked",
-                          snapshot_hash(cash, rows, holdings, prices),
-                          policy_version(policy))
-            repo.save_orders(run_id, result.orders)
-            print(f"db: run {run_id} saved ({len(result.orders)} orders)")
 
         print(f"report: {out_path}")
         print(f"total: {total:,.2f}  cash: {cash:,.2f}  "

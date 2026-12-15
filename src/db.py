@@ -15,6 +15,7 @@ from pathlib import Path
 
 import oracledb
 import pandas as pd
+from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
 SCHEMA_SQL = ROOT / "sql" / "01_schema.sql"
@@ -23,6 +24,7 @@ CASH = "cash"
 
 def connect(user: str | None = None, password: str | None = None,
             dsn: str | None = None):
+    load_dotenv()  # 从项目根 .env 读取；已存在的环境变量优先
     user = user or os.environ.get("ASHARE_DB_USER", "ashare")
     password = password or os.environ.get("ASHARE_DB_PASSWORD", "")
     dsn = dsn or os.environ.get("ASHARE_DB_DSN", "127.0.0.1:1521/FREEPDB1")

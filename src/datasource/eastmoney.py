@@ -12,6 +12,7 @@ from .base import parse_eastmoney_klines, secid
 URL = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
 HEADERS = {"User-Agent": "Mozilla/5.0", "Referer": "https://quote.eastmoney.com/"}
 CACHE_TTL_SECONDS = 12 * 3600
+INDEX_SECIDS = {"000300": "1.000300"}
 
 
 class EastmoneyPriceSource:
@@ -28,11 +29,11 @@ class EastmoneyPriceSource:
         if self.cache_dir:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
 
-    def _cache_path(self, code: str) -> Path | None:
-        return (self.cache_dir / f"{code}.parquet") if self.cache_dir else None
+    def _cache_path(self, key: str) -> Path | None:
+        return (self.cache_dir / f"{key}.parquet") if self.cache_dir else None
 
-    def _read_cache(self, code: str) -> pd.DataFrame | None:
-        p = self._cache_path(code)
+    def _read_cache(self, key: str) -> pd.DataFrame | None:
+        p = self._cache_path(key)
         if not p or not p.exists():
             return None
         if time.time() - p.stat().st_mtime > CACHE_TTL_SECONDS:
@@ -42,13 +43,14 @@ class EastmoneyPriceSource:
         except Exception:  # noqa: BLE001
             return None
 
-    def daily(self, code: str, start: str = "20150101", end: str = "20500101") -> pd.DataFrame:
-        cached = self._read_cache(code)
+    def _fetch(self, secid_value: str, cache_key: str,
+               start: str, end: str) -> pd.DataFrame:
+        cached = self._read_cache(cache_key)
         if cached is not None and len(cached):
             return cached
 
         params = dict(
-            secid=secid(code), fields1="f1,f2,f3,f4,f5,f6",
+            secid=secid_value, fields1="f1,f2,f3,f4,f5,f6",
             fields2="f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
             klt=101, fqt=1, beg=start, end=end,
         )
@@ -57,15 +59,25 @@ class EastmoneyPriceSource:
             try:
                 r = self.session.get(URL, params=params, timeout=self.timeout)
                 r.raise_for_status()
-                payload = r.json()
-                df = parse_eastmoney_klines(payload)
+                df = parse_eastmoney_klines(r.json())
                 if df.empty:
-                    raise ValueError(f"empty kline for {code}")
-                p = self._cache_path(code)
+                    raise ValueError(f"empty kline for {cache_key}")
+                p = self._cache_path(cache_key)
                 if p:
                     df.to_parquet(p, index=False)
                 return df
             except Exception as e:  # noqa: BLE001
                 last_err = e
                 time.sleep(1.5 * (attempt + 1))
-        raise RuntimeError(f"fetch price failed for {code}: {last_err}")
+        raise RuntimeError(f"fetch price failed for {cache_key}: {last_err}")
+
+    def daily(self, code: str, start: str = "20150101", end: str = "20500101") -> pd.DataFrame:
+        return self._fetch(secid(code), code, start, end)
+
+    def daily_index(self, code: str = "000300",
+                    start: str = "20150101", end: str = "20500101") -> pd.DataFrame:
+        """指数日线：用指数 secid（沪市指数前缀为 1.）。"""
+        sid = INDEX_SECIDS.get(code)
+        if not sid:
+            raise ValueError(f"unknown index: {code}")
+        return self._fetch(sid, f"idx_{code}", start, end)
