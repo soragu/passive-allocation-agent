@@ -14,6 +14,7 @@ import argparse
 import hashlib
 import json
 import sys
+from datetime import date
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parent
@@ -25,8 +26,10 @@ import yaml  # noqa: E402
 from datasource import EastmoneyPriceSource  # noqa: E402
 from gate import GateIssue, alert_markdown, format_issues, run_gate  # noqa: E402
 from portfolio import plan  # noqa: E402
-from portfolio.models import (CASH, Instrument, Policy, Portfolio,  # noqa: E402
-                              TargetWeight)
+from portfolio.dca import advance as dca_advance  # noqa: E402
+from portfolio.dca import dca_shares, due_plans  # noqa: E402
+from portfolio.models import (CASH, DcaPlan, Instrument, Policy,  # noqa: E402
+                              Portfolio, TargetWeight)
 from report import render_report  # noqa: E402
 
 ROOT = SRC.parent
@@ -61,6 +64,19 @@ def build_target(rows: list[dict]) -> tuple[list[TargetWeight], dict[str, Instru
 def policy_version(policy: Policy) -> str:
     blob = json.dumps(policy.__dict__, sort_keys=True)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
+
+
+def _dca_from_dict(d: dict) -> DcaPlan:
+    nd = d.get("next_date")
+    return DcaPlan(symbol=str(d["symbol"]), amount=float(d["amount"]),
+                   lot=int(d.get("lot", 100)),
+                   period=str(d.get("period", "monthly")),
+                   next_date=date.fromisoformat(str(nd)) if nd else None)
+
+
+def _tier(symbol: str, instruments: dict[str, Instrument]) -> str:
+    inst = instruments.get(symbol)
+    return inst.tier if inst else "core"
 
 
 def _alert(issues: list[GateIssue], out_path: Path) -> int:
@@ -119,6 +135,15 @@ def main(argv: list[str] | None = None) -> int:
 
         target, instruments = build_target(rows)
 
+        # 定投计划：db 模式从库读，yaml 模式从配置读
+        if args.source == "db":
+            dca_plans = repo.list_dca()
+        else:
+            dca_plans = [_dca_from_dict(d) for d in (cfg.get("dca") or [])]
+            if args.write_db:
+                for p in dca_plans:
+                    repo.upsert_dca(p)
+
         source = EastmoneyPriceSource(cache_dir=cache_dir)
 
         # 预期交易日 = 沪深 300 指数的最新交易日
@@ -131,7 +156,9 @@ def main(argv: list[str] | None = None) -> int:
 
         prices: dict[str, float] = {}
         frames = {}
-        for symbol in instruments:
+        symbols_to_fetch = list(dict.fromkeys(
+            list(instruments) + [p.symbol for p in dca_plans]))
+        for symbol in symbols_to_fetch:
             try:
                 frame = source.daily(symbol)
             except Exception as e:  # noqa: BLE001
@@ -140,14 +167,30 @@ def main(argv: list[str] | None = None) -> int:
             frames[symbol] = frame
             prices[symbol] = float(frame["close"].iloc[-1])
 
-        issues = run_gate(frames, target, expected_date, symbols=list(instruments))
+        issues = run_gate(frames, target, expected_date, symbols=symbols_to_fetch)
         if issues:
             return _alert(issues, out_path)
 
         portfolio = Portfolio(cash=cash, holdings=holdings)
         result = plan(portfolio, target, prices, instruments, policy)
+
+        ref_date = date.fromisoformat(expected_date)
+        due = due_plans(dca_plans, ref_date)
+        dca_items = []
+        for p in due:
+            order = dca_shares(p, prices[p.symbol])
+            inst = instruments.get(p.symbol)
+            dca_items.append(dict(symbol=p.symbol,
+                                  name=inst.name if inst else p.symbol,
+                                  amount=p.amount, shares=order.shares,
+                                  filled=order.filled))
+
         total = cash + sum(holdings.get(sym, 0.0) * prices[sym] for sym in prices)
-        text = render_report(result, instruments, total, expected_date)
+        core_w = sum(t.weight for t in target if _tier(t.symbol, instruments) == "core")
+        sat_w = sum(t.weight for t in target if _tier(t.symbol, instruments) == "satellite")
+        text = render_report(result, instruments, total, expected_date,
+                             dca_items=dca_items,
+                             class_weights=(core_w, sat_w))
 
         if repo:
             try:
@@ -167,6 +210,11 @@ def main(argv: list[str] | None = None) -> int:
 
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(text, encoding="utf-8")
+
+        if repo and due:
+            for p in due:
+                repo.set_dca_next(p.symbol, dca_advance(p).next_date)
+            print(f"dca: advanced {len(due)} plan(s)")
 
         print(f"report: {out_path}")
         print(f"total: {total:,.2f}  cash: {cash:,.2f}  "

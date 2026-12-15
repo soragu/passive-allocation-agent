@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 
 CASH = "cash"                      # 保留符号：现金作为平衡项，不对它下单
 ASSET_CLASSES = ("equity", "bond", "cash")
@@ -96,3 +97,5 @@ class DcaPlan:
     symbol: str
     amount: float
     lot: int = 100
+    period: str = "monthly"          # monthly / weekly
+    next_date: date | None = None    # 下一个应买日；None 表示未排期
