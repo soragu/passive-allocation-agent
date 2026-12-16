@@ -240,6 +240,31 @@ class Repo:
                         [next_date, symbol])
         self.conn.commit()
 
+    # ---------------------------------------------------------------- snapshot
+    def save_snapshot(self, run_id: str, snapshot_json: str, report_hash: str) -> None:
+        with self.conn.cursor() as cur:
+            cur.execute("DELETE FROM RUN_SNAPSHOT WHERE RUN_ID = :1", [run_id])
+            cur.execute("INSERT INTO RUN_SNAPSHOT (RUN_ID, SNAPSHOT, REPORT_HASH) "
+                        "VALUES (:1, :2, :3)", [run_id, snapshot_json, report_hash])
+        self.conn.commit()
+
+    def load_snapshot(self, run_id: str) -> str | None:
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT SNAPSHOT FROM RUN_SNAPSHOT WHERE RUN_ID = :1", [run_id])
+            row = cur.fetchone()
+        if not row:
+            return None
+        val = row[0]
+        return val.read() if hasattr(val, "read") else str(val)
+
+    def month_has_run(self, year: int, month: int) -> bool:
+        """本月是否已有成功（ok/blocked）的 run。"""
+        prefix = f"{year:04d}-{month:02d}-%"
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM RUN WHERE DATA_DATE LIKE :1 "
+                        "AND STATUS IN ('ok', 'blocked')", [prefix])
+            return cur.fetchone()[0] > 0
+
     # ---------------------------------------------------------------- push
     def push_exists(self, push_id: str) -> bool:
         """同 push_id 已成功推送过则返回 True。"""

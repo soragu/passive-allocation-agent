@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import sys
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -99,6 +100,17 @@ def _alert(issues: list[GateIssue], out_path: Path) -> int:
     return 2
 
 
+def _record_run(repo, run_id: str, data_date: str, status: str,
+                snap_hash: str | None, version: str) -> None:
+    """写 RUN 行；失败只告警，不掩盖原始错误。"""
+    if repo is None:
+        return
+    try:
+        repo.save_run(run_id, data_date, status, snap_hash, version)
+    except Exception as e:  # noqa: BLE001
+        print(f"WARN: RUN 表写入失败: {type(e).__name__}: {e}", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="生成配置再平衡报告")
     ap.add_argument("--config", default=str(ROOT / "config" / "settings.yaml"))
@@ -109,11 +121,17 @@ def main(argv: list[str] | None = None) -> int:
                     help="把 YAML 里的输入写入 Oracle（幂等）")
     ap.add_argument("--push", action="store_true",
                     help="把报告推送到微信（PushPlus 主 / 企微降级，幂等）")
+    ap.add_argument("--force-rebalance", action="store_true",
+                    help="无视漂移阈值强制再平衡（半年兜底用：threshold 置 0）")
     args = ap.parse_args(argv)
 
     cfg = load_config(Path(args.config))
     policy = Policy(**{k: v for k, v in (cfg.get("policy") or {}).items()
                        if k in Policy.__dataclass_fields__})
+    if getattr(args, "force_rebalance", False):
+        policy = replace(policy, threshold=0.0)
+    run_id = f"{date.today().isoformat()}-rebalance"
+    pv = policy_version(policy)
     out_path = Path(args.out or cfg.get("output") or ROOT / "runs" / "report.md")
     cache_dir = Path(cfg.get("cache_dir") or ROOT / "cache" / "price")
 
@@ -156,6 +174,7 @@ def main(argv: list[str] | None = None) -> int:
             index_frame = source.daily_index(MARKET_INDEX)
             expected_date = index_frame["date"].iloc[-1].strftime("%Y-%m-%d")
         except Exception as e:  # noqa: BLE001
+            _record_run(repo, run_id, str(date.today()), "failed", None, pv)
             return _alert([GateIssue("calendar_unavailable", MARKET_INDEX,
                                      f"取不到市场日历: {e}")], out_path)
         run_id = f"{expected_date}-rebalance"
@@ -168,6 +187,7 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 frame = source.daily(symbol)
             except Exception as e:  # noqa: BLE001
+                _record_run(repo, run_id, str(date.today()), "failed", None, pv)
                 return _alert([GateIssue("missing_price", symbol,
                                          f"取不到行情: {e}")], out_path)
             frames[symbol] = frame
@@ -175,6 +195,10 @@ def main(argv: list[str] | None = None) -> int:
 
         issues = run_gate(frames, target, expected_date, symbols=symbols_to_fetch)
         if issues:
+            if repo is not None:
+                from db import snapshot_hash
+                _record_run(repo, run_id, expected_date, "failed",
+                            snapshot_hash(cash, rows, holdings, prices), pv)
             return _alert(issues, out_path)
 
         portfolio = Portfolio(cash=cash, holdings=holdings)
@@ -201,13 +225,23 @@ def main(argv: list[str] | None = None) -> int:
         if repo:
             try:
                 from db import snapshot_hash
+                snap_hash = snapshot_hash(cash, rows, holdings, prices)
                 for symbol, frame in frames.items():
                     repo.merge_prices(symbol, frame)
                 repo.save_run(run_id, expected_date,
                               "ok" if result.feasible else "blocked",
-                              snapshot_hash(cash, rows, holdings, prices),
-                              policy_version(policy))
+                              snap_hash, pv)
                 repo.save_orders(run_id, result.orders)
+                snap = dict(
+                    run_id=run_id, data_date=expected_date, cash=cash,
+                    target=rows, holdings=holdings, prices=prices,
+                    policy=policy.__dict__, dca_items=dca_items,
+                    class_weights=[core_w, sat_w],
+                    report_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                )
+                repo.save_snapshot(run_id, json.dumps(snap, ensure_ascii=False,
+                                                      sort_keys=True),
+                                   snap["report_sha256"])
                 print(f"db: run {run_id} saved ({len(result.orders)} orders)")
             except Exception as e:  # noqa: BLE001
                 return _alert([GateIssue("db_unavailable", None,
