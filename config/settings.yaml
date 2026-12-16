@@ -42,5 +42,14 @@ policy:
   core_min: 0.70
   sat_max: 0.30
 
+# 定投计划（`--write-db` 时写入 DCA_PLAN；`--source db` 时从库读）。
+# 到期日（next_date <= 数据日期）报告会给出「本期定投」清单，并在成功生成报告后自动推进一个周期。
+dca:
+  - symbol: "510300"
+    amount: 2000
+    period: monthly
+    lot: 100
+    next_date: "2026-12-20"
+
 output: runs/report.md
 cache_dir: cache/price

@@ -200,6 +200,46 @@ class Repo:
         self.conn.commit()
         return len(orders)
 
+    # ---------------------------------------------------------------- dca
+    def list_dca(self) -> list:
+        from portfolio.models import DcaPlan
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT SYMBOL, AMOUNT, PERIOD, LOT, NEXT_DATE "
+                        "FROM DCA_PLAN ORDER BY SYMBOL")
+            rows = cur.fetchall()
+        return [DcaPlan(symbol=r[0], amount=float(r[1]),
+                        period=r[2] or "monthly", lot=int(r[3] or 100),
+                        next_date=_as_date(r[4]) if r[4] is not None else None)
+                for r in rows]
+
+    def upsert_dca(self, plan) -> None:
+        with self.conn.cursor() as cur:
+            cur.execute("""
+                MERGE INTO DCA_PLAN t
+                USING (SELECT :symbol AS SYMBOL FROM dual) s
+                   ON (t.SYMBOL = s.SYMBOL)
+                WHEN MATCHED THEN
+                    UPDATE SET t.AMOUNT = :amount, t.PERIOD = :period,
+                               t.LOT = :lot, t.NEXT_DATE = :next_date
+                WHEN NOT MATCHED THEN
+                    INSERT (SYMBOL, AMOUNT, PERIOD, LOT, NEXT_DATE)
+                    VALUES (:symbol, :amount, :period, :lot, :next_date)
+            """, dict(symbol=plan.symbol, amount=float(plan.amount),
+                      period=plan.period, lot=int(plan.lot),
+                      next_date=plan.next_date))
+        self.conn.commit()
+
+    def delete_dca(self, symbol: str) -> None:
+        with self.conn.cursor() as cur:
+            cur.execute("DELETE FROM DCA_PLAN WHERE SYMBOL = :1", [symbol])
+        self.conn.commit()
+
+    def set_dca_next(self, symbol: str, next_date) -> None:
+        with self.conn.cursor() as cur:
+            cur.execute("UPDATE DCA_PLAN SET NEXT_DATE = :1 WHERE SYMBOL = :2",
+                        [next_date, symbol])
+        self.conn.commit()
+
 
 def _as_date(value) -> date:
     if isinstance(value, datetime):
@@ -213,9 +253,22 @@ def _as_date(value) -> date:
 
 def main(argv: list[str] | None = None) -> int:
     import argparse
-    ap = argparse.ArgumentParser(description="ASHARE schema 工具")
+    from datetime import date as _date
+
+    from portfolio.models import DcaPlan
+
+    ap = argparse.ArgumentParser(description="ASHARE schema / 定投计划工具")
     ap.add_argument("--ensure-schema", action="store_true", help="建表（幂等）")
     ap.add_argument("--list-tables", action="store_true")
+    ap.add_argument("--dca-list", action="store_true", help="列出定投计划")
+    ap.add_argument("--dca-add", metavar="SYMBOL", help="新增/修改定投计划（需 --amount）")
+    ap.add_argument("--amount", type=float)
+    ap.add_argument("--period", default="monthly", choices=["monthly", "weekly"])
+    ap.add_argument("--lot", type=int, default=100)
+    ap.add_argument("--next", dest="next_date", metavar="YYYY-MM-DD")
+    ap.add_argument("--dca-remove", metavar="SYMBOL", help="删除定投计划")
+    ap.add_argument("--dca-next", nargs=2, metavar=("SYMBOL", "YYYY-MM-DD"),
+                    help="设置下一次应买日")
     args = ap.parse_args(argv)
 
     conn = connect()
@@ -223,9 +276,32 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.ensure_schema:
             n = repo.ensure_schema()
-            print(f"schema ensured ({n} blocks)")
+            print(f"schema ensured ({n} statements)")
         if args.list_tables or args.ensure_schema:
             print("tables:", ", ".join(repo.tables()))
+
+        if args.dca_add:
+            if args.amount is None:
+                raise SystemExit("--dca-add requires --amount")
+            nd = _date.fromisoformat(args.next_date) if args.next_date else None
+            repo.upsert_dca(DcaPlan(symbol=args.dca_add, amount=args.amount,
+                                    lot=args.lot, period=args.period, next_date=nd))
+            print(f"dca saved: {args.dca_add}")
+        if args.dca_remove:
+            repo.delete_dca(args.dca_remove)
+            print(f"dca removed: {args.dca_remove}")
+        if args.dca_next:
+            sym, d = args.dca_next
+            repo.set_dca_next(sym, _date.fromisoformat(d))
+            print(f"dca next: {sym} -> {d}")
+
+        if args.dca_list or args.dca_add or args.dca_remove or args.dca_next:
+            plans = repo.list_dca()
+            if not plans:
+                print("(no dca plans)")
+            for p in plans:
+                print(f"  {p.symbol}  amount={p.amount:,.2f}  period={p.period}  "
+                      f"lot={p.lot}  next={p.next_date}")
     finally:
         conn.close()
     return 0
