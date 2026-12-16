@@ -240,6 +240,23 @@ class Repo:
                         [next_date, symbol])
         self.conn.commit()
 
+    # ---------------------------------------------------------------- push
+    def push_exists(self, push_id: str) -> bool:
+        """同 push_id 已成功推送过则返回 True。"""
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM PUSH_LOG "
+                        "WHERE PUSH_ID = :1 AND STATUS = 'accepted'", [push_id])
+            return cur.fetchone()[0] > 0
+
+    def save_push(self, push_id: str, run_id: str, content_hash: str,
+                  channel: str, status: str, attempts: int) -> None:
+        with self.conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO PUSH_LOG (PUSH_ID, RUN_ID, CONTENT_HASH, CHANNEL, STATUS, ATTEMPTS)
+                VALUES (:1, :2, :3, :4, :5, :6)
+            """, [push_id, run_id, content_hash, channel, status, attempts])
+        self.conn.commit()
+
 
 def _as_date(value) -> date:
     if isinstance(value, datetime):
