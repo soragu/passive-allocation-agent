@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 from datetime import date
 from pathlib import Path
@@ -25,6 +26,8 @@ import yaml  # noqa: E402
 
 from datasource import EastmoneyPriceSource  # noqa: E402
 from gate import GateIssue, alert_markdown, format_issues, run_gate  # noqa: E402
+from notify import alert_markdown as push_alert_markdown  # noqa: E402
+from notify import push_report, send_pushplus, send_wecom  # noqa: E402
 from portfolio import plan  # noqa: E402
 from portfolio.dca import advance as dca_advance  # noqa: E402
 from portfolio.dca import dca_shares, due_plans  # noqa: E402
@@ -104,6 +107,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="输入来源：yaml（默认）或 db")
     ap.add_argument("--write-db", action="store_true",
                     help="把 YAML 里的输入写入 Oracle（幂等）")
+    ap.add_argument("--push", action="store_true",
+                    help="把报告推送到微信（PushPlus 主 / 企微降级，幂等）")
     args = ap.parse_args(argv)
 
     cfg = load_config(Path(args.config))
@@ -153,6 +158,7 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as e:  # noqa: BLE001
             return _alert([GateIssue("calendar_unavailable", MARKET_INDEX,
                                      f"取不到市场日历: {e}")], out_path)
+        run_id = f"{expected_date}-rebalance"
 
         prices: dict[str, float] = {}
         frames = {}
@@ -195,7 +201,6 @@ def main(argv: list[str] | None = None) -> int:
         if repo:
             try:
                 from db import snapshot_hash
-                run_id = f"{expected_date}-rebalance"
                 for symbol, frame in frames.items():
                     repo.merge_prices(symbol, frame)
                 repo.save_run(run_id, expected_date,
@@ -215,6 +220,36 @@ def main(argv: list[str] | None = None) -> int:
             for p in due:
                 repo.set_dca_next(p.symbol, dca_advance(p).next_date)
             print(f"dca: advanced {len(due)} plan(s)")
+
+        if args.push:
+            if repo is None:
+                print("PUSH FAILED: --push 需要数据库（--source db 或 --write-db）",
+                      file=sys.stderr)
+                return 2
+            token = (os.environ.get("PUSHPLUS_TOKEN") or "").strip()
+            webhook = (os.environ.get("WECOM_WEBHOOK") or "").strip()
+            channels = []
+            if token:
+                channels.append(("pushplus", lambda t, c: send_pushplus(token, t, c)))
+            if webhook.startswith("https://"):
+                channels.append(("wecom", lambda t, c: send_wecom(webhook, t, c)))
+            elif webhook:
+                print("WARN: WECOM_WEBHOOK 不是合法 URL，降级通道已跳过", file=sys.stderr)
+            if not channels:
+                print("PUSH FAILED: 没有配置可用的推送通道", file=sys.stderr)
+                return 2
+
+            pr = push_report(run_id, f"配置再平衡报告 {expected_date}", text,
+                             channels, already_pushed=repo.push_exists,
+                             record=repo.save_push)
+            print(f"push: {pr.status} (channel={pr.channel}, attempts={pr.attempts})")
+            if pr.status == "failed":
+                alert_path = out_path.parent / "push_alert.md"
+                alert_path.parent.mkdir(parents=True, exist_ok=True)
+                alert_path.write_text(push_alert_markdown(run_id, pr), encoding="utf-8")
+                print(f"PUSH FAILED: {pr.detail}", file=sys.stderr)
+                print(f"alert: {alert_path}", file=sys.stderr)
+                return 2
 
         print(f"report: {out_path}")
         print(f"total: {total:,.2f}  cash: {cash:,.2f}  "
