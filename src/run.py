@@ -232,6 +232,7 @@ def main(argv: list[str] | None = None) -> int:
                               "ok" if result.feasible else "blocked",
                               snap_hash, pv)
                 repo.save_orders(run_id, result.orders)
+                repo.save_suggestions(run_id, expected_date, result.orders, prices)
                 snap = dict(
                     run_id=run_id, data_date=expected_date, cash=cash,
                     target=rows, holdings=holdings, prices=prices,

@@ -90,9 +90,10 @@ git switch -c issue/02-oracle-persistence
 | `ORA-00922` 出现在 `EXECUTE IMMEDIATE` | PL/SQL 动态 DDL + `q'[...]'` | 改成 SQL 文件普通语句 + Python 逐条执行并忽略 `ORA-00955` |
 | `DPY-4009 需要 10 个绑定但只给了 5 个` | MERGE 里位置绑定 `:1` 重复出现 | 改成命名绑定 `:run_id` 等 |
 | `pytest` 不存在 | 环境未安装 | 测试用标准库运行器（每个 `tests/test_*.py` 自带 `__main__`） |
+| `tempfile` 写文件报 `PermissionError` | 沙箱不允许写 AppData 临时目录 | 测试的临时文件放在仓库 `runs/` 下 |
 
 ## 七、当前进度
 
 - 任务清单在 GitHub Issues #1–#8（本地副本在 `.scratch/passive-allocation/issues/`）。
-- #1（骨架 + 取数 + 首份报告）已合入 `main`。
-- #2（Oracle 持久化）已完成于分支 `issue/02-oracle-persistence`，待合并。
+- #1–#7 已完成并合入 `main`（截至 2026-12-16）。
+- #8（执行落差台账 + 月度报告）已完成于分支 `issue/08-execution-ledger`，待合并。

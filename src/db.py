@@ -257,6 +257,88 @@ class Repo:
         val = row[0]
         return val.read() if hasattr(val, "read") else str(val)
 
+    # ---------------------------------------------------------------- execution log
+    def save_suggestions(self, run_id: str, data_date: str, orders, prices) -> int:
+        """把一次 run 的建议订单写入 EXECUTION_LOG（按 run+symbol+action 幂等）。"""
+        rows = [dict(run_id=run_id, data_date=data_date, symbol=o.symbol,
+                     action=o.action, suggest_price=float(prices[o.symbol]),
+                     suggest_shares=float(o.shares), suggest_value=float(o.filled))
+                for o in orders]
+        with self.conn.cursor() as cur:
+            if rows:
+                cur.executemany("""
+                    MERGE INTO EXECUTION_LOG t
+                    USING (SELECT :run_id AS RUN_ID, :symbol AS SYMBOL,
+                                  :action AS ACTION FROM dual) s
+                       ON (t.RUN_ID = s.RUN_ID AND t.SYMBOL = s.SYMBOL
+                           AND t.ACTION = s.ACTION)
+                    WHEN MATCHED THEN
+                        UPDATE SET t.DATA_DATE = :data_date,
+                                   t.SUGGEST_PRICE = :suggest_price,
+                                   t.SUGGEST_SHARES = :suggest_shares,
+                                   t.SUGGEST_VALUE = :suggest_value
+                    WHEN NOT MATCHED THEN
+                        INSERT (RUN_ID, DATA_DATE, SYMBOL, ACTION, SUGGEST_PRICE,
+                                SUGGEST_SHARES, SUGGEST_VALUE)
+                        VALUES (:run_id, :data_date, :symbol, :action,
+                                :suggest_price, :suggest_shares, :suggest_value)
+                """, rows)
+                keys = {(r["symbol"], r["action"]) for r in rows}
+                cur.execute("SELECT ID, SYMBOL, ACTION FROM EXECUTION_LOG "
+                            "WHERE RUN_ID = :1 AND EXECUTED = 'N'", [run_id])
+                stale = [r[0] for r in cur.fetchall()
+                         if (r[1], r[2]) not in keys]
+            else:
+                cur.execute("SELECT ID FROM EXECUTION_LOG "
+                            "WHERE RUN_ID = :1 AND EXECUTED = 'N'", [run_id])
+                stale = [r[0] for r in cur.fetchall()]
+            for row_id in stale:
+                cur.execute("DELETE FROM EXECUTION_LOG WHERE ID = :1", [row_id])
+        self.conn.commit()
+        return len(rows)
+
+    def list_execution(self, month: str | None = None) -> list[dict]:
+        sql = ("SELECT RUN_ID, DATA_DATE, SYMBOL, ACTION, SUGGEST_PRICE, "
+               "SUGGEST_SHARES, SUGGEST_VALUE, EXECUTED, EXEC_PRICE, EXEC_DATE, "
+               "SLIPPAGE FROM EXECUTION_LOG")
+        params: list = []
+        if month:
+            sql += " WHERE DATA_DATE LIKE :1"
+            params = [f"{month}-%"]
+        sql += " ORDER BY DATA_DATE, ID"
+        with self.conn.cursor() as cur:
+            cur.execute(sql, params)
+            out = []
+            for r in cur.fetchall():
+                out.append(dict(
+                    run_id=r[0], data_date=r[1], symbol=r[2], action=r[3],
+                    suggest_price=float(r[4]), suggest_shares=float(r[5]),
+                    suggest_value=float(r[6]), executed=(r[7] == "Y"),
+                    exec_price=float(r[8]) if r[8] is not None else None,
+                    exec_date=_as_date(r[9]).isoformat() if r[9] is not None else None,
+                    slippage=float(r[10]) if r[10] is not None else None,
+                ))
+        return out
+
+    def record_execution(self, run_id: str, symbol: str, action: str,
+                         exec_price: float, exec_date=None) -> bool:
+        """记录某条建议已执行：成交价 + 日期 + 滑点（成交价 − 建议价）。"""
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT ID, SUGGEST_PRICE FROM EXECUTION_LOG "
+                        "WHERE RUN_ID = :1 AND SYMBOL = :2 AND ACTION = :3",
+                        [run_id, symbol, action])
+            row = cur.fetchone()
+            if not row:
+                return False
+            slippage = float(exec_price) - float(row[1])
+            cur.execute("""
+                UPDATE EXECUTION_LOG
+                   SET EXECUTED = 'Y', EXEC_PRICE = :1, EXEC_DATE = :2, SLIPPAGE = :3
+                 WHERE ID = :4
+            """, [float(exec_price), exec_date or date.today(), slippage, row[0]])
+        self.conn.commit()
+        return True
+
     def month_has_run(self, year: int, month: int) -> bool:
         """本月是否已有成功（ok/blocked）的 run。"""
         prefix = f"{year:04d}-{month:02d}-%"
