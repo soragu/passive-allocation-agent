@@ -1,6 +1,4 @@
-"""db 层的纯函数测试 + 可选的数据库集成测试。
-
-纯函数部分永远运行；集成部分只有在设置了 ASHARE_DB_PASSWORD 且数据库可达时才跑。
+"""db 层测试：schema 语句切分 + 可选数据库集成（设置 ASHARE_DB_PASSWORD 时才连库）。
 
 运行：python tests/test_db.py
 """
@@ -10,53 +8,29 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from db import snapshot_hash, split_statements
+from db import Repo, connect, split_statements
 
-
-def test_snapshot_hash_is_stable():
-    args = (1000.0, [{"symbol": "A", "weight": 1.0}], {"A": 1.0}, {"A": 2.0})
-    assert snapshot_hash(*args) == snapshot_hash(*args)
-
-
-def test_snapshot_hash_ignores_order():
-    a = snapshot_hash(1000.0,
-                      [{"symbol": "A", "weight": 0.5}, {"symbol": "B", "weight": 0.5}],
-                      {"A": 1.0, "B": 2.0}, {"A": 3.0, "B": 4.0})
-    b = snapshot_hash(1000.0,
-                      [{"symbol": "B", "weight": 0.5}, {"symbol": "A", "weight": 0.5}],
-                      {"B": 2.0, "A": 1.0}, {"B": 4.0, "A": 3.0})
-    assert a == b
-
-
-def test_snapshot_hash_changes_with_inputs():
-    base = (1000.0, [{"symbol": "A", "weight": 1.0}], {"A": 1.0}, {"A": 2.0})
-    assert snapshot_hash(*base) != snapshot_hash(1001.0, base[1], base[2], base[3])
-    assert snapshot_hash(*base) != snapshot_hash(base[0], [{"symbol": "A", "weight": 0.9}],
-                                                 base[2], base[3])
-    assert snapshot_hash(*base) != snapshot_hash(base[0], base[1], {"A": 2.0}, base[3])
-    assert snapshot_hash(*base) != snapshot_hash(base[0], base[1], base[2], {"A": 2.5})
+NEW_TABLES = {
+    "PRICE_DAILY", "HOLDINGS", "ACCOUNT", "WATCHLIST", "PLAN", "PLAN_FUND",
+    "STRATEGY_ROUND", "STRATEGY_LEVEL", "TRADE_RECORD",
+}
 
 
 def test_split_statements():
-    text = "-- header\nCREATE TABLE A (X NUMBER);\nCREATE INDEX IXA ON A (X);\n"
-    stmts = split_statements(text)
+    stmts = split_statements(
+        "CREATE TABLE A (X NUMBER);\n\nCREATE TABLE B (Y NUMBER);")
     assert len(stmts) == 2
-    assert stmts[0].endswith("CREATE TABLE A (X NUMBER)")
-    assert stmts[1].startswith("CREATE INDEX")
+    assert stmts[0].startswith("CREATE TABLE A")
 
 
-def test_db_roundtrip_optional():
-    """集成测试：设了 ASHARE_DB_PASSWORD 且数据库可达才执行。"""
+def test_schema_creates_new_tables():
     if not os.environ.get("ASHARE_DB_PASSWORD"):
-        print("  SKIP: ASHARE_DB_PASSWORD not set")
-        return
-    from db import Repo, connect
+        return  # 未配置数据库时跳过（本测试需要 Oracle）
     conn = connect()
     try:
         repo = Repo(conn)
         repo.ensure_schema()
-        assert {"ETF", "PRICE_DAILY", "TARGET_ALLOC", "DCA_PLAN",
-                "HOLDINGS", "ACCOUNT", "REBALANCE_LOG", "RUN"}.issubset(set(repo.tables()))
+        assert NEW_TABLES.issubset(set(repo.tables()))
     finally:
         conn.close()
 

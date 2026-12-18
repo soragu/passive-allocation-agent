@@ -10,7 +10,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from datasource.funds import parse_fund_nav, parse_fund_types
 from datasource.valuation import parse_index_eva
-from portfolio.models import DcaPlan
 from valuation import (build_view, classify, is_enhanced, is_linked, match_index,
                        share_class)
 from webapp.app import create_app
@@ -190,12 +189,11 @@ def test_build_view():
 
 # ------------------------------------------------------------------ routes
 class FakeRepo:
-    def load_inputs(self):
-        return 10000.0, [dict(symbol="510300", name="沪深300ETF", asset_class="equity",
-                              tier="core", weight=1.0)], {"510300": 1000}
+    def holding_symbols(self):
+        return {"510300"}
 
-    def list_dca(self):
-        return []
+    def plan_fund_symbols(self):
+        return {"510300"}
 
 
 def _fake_view():
@@ -216,8 +214,7 @@ def _fake_view():
 
 
 def test_valuation_route():
-    app = create_app(FakeRepo(), get_pool=lambda: {},
-                     valuation_provider=_fake_view)
+    app = create_app(FakeRepo(), valuation_provider=_fake_view)
     client = app.test_client()
     r = client.get("/valuation")
     assert r.status_code == 200
@@ -232,18 +229,17 @@ def test_valuation_route_handles_provider_failure():
     def boom():
         raise RuntimeError("boom")
 
-    app = create_app(FakeRepo(), get_pool=lambda: {}, valuation_provider=boom)
+    app = create_app(FakeRepo(), valuation_provider=boom)
     r = app.test_client().get("/valuation")
     assert r.status_code == 200
     assert "页面数据加载失败" in r.get_data(as_text=True)
 
 
 def test_index_page_links_to_valuation():
-    app = create_app(FakeRepo(), get_pool=lambda: {},
-                     valuation_provider=_fake_view)
+    app = create_app(FakeRepo(), valuation_provider=_fake_view)
     r = app.test_client().get("/")
-    assert r.status_code == 200
-    assert "/valuation" in r.get_data(as_text=True)
+    assert r.status_code == 302
+    assert "/valuation" in r.headers["Location"]
 
 
 if __name__ == "__main__":
