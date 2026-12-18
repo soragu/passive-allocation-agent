@@ -14,6 +14,7 @@
 | 未跟踪持仓 | 账户里有、但目标配置里没有的标的。属于配置错误，必须拒绝，不能静默稀释 | `plan()` 的 `violations` |
 | 定投 | 固定金额、固定周期买入，不择时 | `dca_shares` / `DCA_PLAN` |
 | 执行落差 | 建议的交易 vs 实际执行（是否成交、成交价、滑点） | `EXECUTION_LOG` |
+| 估值分位 | 指数 PE/PB 在样本期内的历史百分位（0~1，越大越贵）；综合分位 = PE/PB 分位平均；只做信息展示，不参与决策 | 已评审提案：`docs/index-valuation-page.md` |
 | fail-closed | 校验不通过就拒绝产出，而不是降级产出 | `plan()` 遇到 critical violation 即不出 `orders` |
 | 幂等 | 同一 run 重复执行，结果与推送都不重复 | `run_id` / `push_id` |
 
