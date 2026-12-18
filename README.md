@@ -17,6 +17,7 @@
 | 调度 | 非交易日静默；本月无 run → 月度检查（含补跑）；1/7 月强制再平衡；定投到期日运行 |
 | 台账 | 建议 vs 实际执行、执行率、未执行清单、滑点，可导出 CSV |
 | 录入页 | Flask 单页，仅监听 `127.0.0.1` |
+| 宽基估值 | 只读页面：21 个宽基指数的 PE/PB 分位（综合分位 → 低估/适中/高估），以及对应的场内 ETF / 场外被动指数基金；支持搜索、排序与基础筛选（不参与决策） |
 
 规则全部确定性、可复现：同输入 → 同输出；`replay <run_id>` 用当期快照重放，报告逐字节一致。
 
@@ -33,7 +34,8 @@ src/
   schedule.py     调度决策（周末/节假日静默、月度检查/补跑、定投到期、半年兜底）
   replay.py       按 RUN_SNAPSHOT 重放
   ledger.py       执行落差台账：pending / record / monthly / export
-  webapp/         本机录入页（Flask + 校验 + 模板）
+  webapp/         本机录入页 + 宽基估值页（Flask + 校验 + 模板）
+  valuation.py    宽基估值：综合分位判定 / 基金分类 / 名称匹配（纯函数）
   db.py           Oracle 访问层（MERGE 幂等、快照、推送日志、台账）
 config/settings.yaml   运行配置（目标/持仓/现金/定投/policy）
 sql/                   建用户 + 建表脚本
@@ -94,6 +96,7 @@ research/              选股/LLM 实验与 12 年被动回测记录
 | 强制再平衡 | `python src\run.py --source db --force-rebalance` |
 | 重放某一期 | `python src\replay.py 2026-12-16-rebalance [--check]` |
 | 本机录入页 | `python src\webapp\app.py --port 5173` |
+| 宽基估值页 | 与录入页同端口：`http://127.0.0.1:5173/valuation` |
 | 调度器（手动跑一次） | `python src\schedule.py` |
 | 安装计划任务 | `.\scripts\install_schedule.ps1` |
 | 定投计划增删改查 | `python src\db.py --dca-list` / `--dca-add 510300 --amount 2000 --next 2027-01-15` / `--dca-remove 510300` / `--dca-next 510300 2027-02-15` |
@@ -139,7 +142,7 @@ policy:
 Get-ChildItem tests\test_*.py | ForEach-Object { python $_ }
 ```
 
-共 87 个用例，覆盖纯决策、解析、渲染、闸门、推送、调度、重放、台账与录入页校验。
+共 100 个用例，覆盖纯决策、解析、渲染、闸门、推送、调度、重放、台账、录入页校验与宽基估值。
 
 ## 文档
 

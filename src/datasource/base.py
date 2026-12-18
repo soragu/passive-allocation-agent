@@ -44,7 +44,9 @@ def parse_sina_etf_list(payload: list[dict]) -> pd.DataFrame:
         return pd.DataFrame(columns=["symbol", "code", "name", "price"])
     df = pd.DataFrame(payload)
     df["price"] = pd.to_numeric(df.get("trade"), errors="coerce")
-    keep = [c for c in ["symbol", "code", "name", "price"] if c in df.columns]
+    if "mktcap" in df.columns:
+        df["mktcap"] = pd.to_numeric(df["mktcap"], errors="coerce")
+    keep = [c for c in ["symbol", "code", "name", "price", "mktcap"] if c in df.columns]
     return df[keep].reset_index(drop=True)
 
 

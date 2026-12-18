@@ -94,6 +94,6 @@ git switch -c issue/02-oracle-persistence
 
 ## 七、当前进度
 
-- 任务清单在 GitHub Issues #1–#8（本地副本在 `.scratch/passive-allocation/issues/`）。
-- #1–#7 已完成并合入 `main`（截至 2026-12-16）。
-- #8（执行落差台账 + 月度报告）已完成于分支 `issue/08-execution-ledger`，待合并。
+- 任务清单在 GitHub Issues #1–#8（本地副本在 `.scratch/passive-allocation/issues/`）；#9（宽基估值页）为本地票，待发布。
+- #1–#8 已完成并合入 `main`。
+- #9（宽基估值与标的列表页）实现于分支 `issue/09-valuation-page`，待合并。

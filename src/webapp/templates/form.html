@@ -15,6 +15,7 @@
   </style>
 </head>
 <body>
+  <nav style="margin-bottom:8px"><a href="{{ url_for('index') }}">录入</a> · <a href="{{ url_for('valuation') }}">宽基估值</a></nav>
   <h1>被动配置 · 本机录入</h1>
   {% if message %}<p class="ok">{{ message }}</p>{% endif %}
   {% if errors %}

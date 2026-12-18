@@ -53,3 +53,38 @@ dca:
 
 output: runs/report.md
 cache_dir: cache/price
+
+# 宽基估值页（只读展示；不参与决策、不写库）
+# code 是蛋卷 index_eva 的 index_code；include/exclude 用于把基金名称匹配到指数（最长关键词优先）；
+# extra_codes 用于显式补充名称匹配不到的标的（如 510880 名称里没有「上证红利」）。
+valuation:
+  enabled: true
+  cache_ttl_hours: 6
+  thresholds:
+    low: 0.30    # 综合分位 ≤ 0.30 → 低估
+    high: 0.70   # 综合分位 ≥ 0.70 → 高估
+  indices:
+    # ---- A 股主要宽基 ----
+    - {code: "SH000016", name: "上证50",   group: "A 股主要宽基", include: ["上证50"]}
+    - {code: "SH000300", name: "沪深300",  group: "A 股主要宽基", include: ["沪深300"]}
+    - {code: "SH000905", name: "中证500",  group: "A 股主要宽基", include: ["中证500"]}
+    - {code: "SH000852", name: "中证1000", group: "A 股主要宽基", include: ["中证1000"]}
+    - {code: "SZ399006", name: "创业板指", group: "A 股主要宽基", include: ["创业板"], exclude: ["创业板50", "创业板综", "创50", "创业板AI", "创业板增"]}
+    - {code: "SH000688", name: "科创50",   group: "A 股主要宽基", include: ["科创50", "科创板50"]}
+    - {code: "SZ399330", name: "深证100",  group: "A 股主要宽基", include: ["深证100"]}
+    - {code: "SZ399001", name: "深证成指", group: "A 股主要宽基", include: ["深证成指", "深成指", "深成ETF"]}
+    - {code: "SH000010", name: "上证180",  group: "A 股主要宽基", include: ["上证180"], exclude: ["上证180价值"]}
+    - {code: "SH000903", name: "中证100",  group: "A 股主要宽基", include: ["中证100"], exclude: ["中证1000", "中证A100"]}
+    - {code: "SZ399317", name: "国证A指",  group: "A 股主要宽基", include: ["国证A指"], exclude: ["A50"]}
+    # ---- 跨境 ----
+    - {code: "HKHSI",    name: "恒生指数", group: "跨境", include: ["恒生指数", "恒生ETF"], exclude: ["恒生科技", "恒生中国企业", "恒生医疗", "恒生央企", "恒生红利", "港股通", "港股"]}
+    - {code: "HKHSTECH", name: "恒生科技", group: "跨境", include: ["恒生科技"]}
+    - {code: "SP500",    name: "标普500",  group: "跨境", include: ["标普500"], exclude: ["等权"]}
+    - {code: "NDX",      name: "纳指100",  group: "跨境", include: ["纳指100", "纳指ETF", "纳斯达克100"], exclude: ["纳指生物科技", "纳指科技", "纳指生物", "等权"]}
+    # ---- 红利 ----
+    - {code: "SH000922", name: "中证红利", group: "红利", include: ["中证红利", "红利ETF"], exclude: ["红利ETF华泰柏瑞", "低波", "成长", "300红利", "深证红利", "上证红利", "标普", "港股", "恒生", "国企", "央企", "质量", "价值", "潜力", "100", "50"]}
+    - {code: "SH000015", name: "上证红利", group: "红利", include: ["上证红利"], exclude: ["低波"], extra_codes: ["510880"]}
+    - {code: "CSIH30269", name: "红利低波", group: "红利", include: ["红利低波"], exclude: ["100", "50", "沪深300", "300红利", "港股", "恒生"]}
+    - {code: "CSI930740", name: "300红利LV", group: "红利", include: ["300红利低波", "沪深300红利低波动", "300红利LV"], exclude: ["100", "50"]}
+    - {code: "SZ399324", name: "深证红利", group: "红利", include: ["深证红利"]}
+    - {code: "CSI931157", name: "红利成长LV", group: "红利", include: ["红利成长低波", "红利成长"]}
