@@ -15,6 +15,10 @@
 | 定投 | 固定金额、固定周期买入，不择时 | `dca_shares` / `DCA_PLAN` |
 | 执行落差 | 建议的交易 vs 实际执行（是否成交、成交价、滑点） | `EXECUTION_LOG` |
 | 估值分位 | 指数 PE/PB 在样本期内的历史百分位（0~1，越大越贵）；综合分位 = PE/PB 分位平均；只做信息展示，不参与决策 | 已评审提案：`docs/index-valuation-page.md` |
+| 一轮（Round） | 策略周期：从首次建仓到该轮股票桶仓位清零；清零后重新计基准价 | 待评审提案：`docs/strategy-rules.md` |
+| 基准价 P0 | 一轮的首次建仓价；金字塔档位与目标止盈的相对基准 | 待评审提案：`docs/strategy-rules.md` |
+| 原始仓位 S0 | 本轮首次买入份额 + 周定投买入份额；止盈按它的比例卖 | 待评审提案：`docs/strategy-rules.md` |
+| 金字塔档位 | 相对 P0 的 -8%/-16%/-24%/-32%/-40%，对应买 1/2/3/2/2 份 | 待评审提案：`docs/strategy-rules.md` |
 | fail-closed | 校验不通过就拒绝产出，而不是降级产出 | `plan()` 遇到 critical violation 即不出 `orders` |
 | 幂等 | 同一 run 重复执行，结果与推送都不重复 | `run_id` / `push_id` |
 
