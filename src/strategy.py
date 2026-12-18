@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 from trades import suggest_buy_shares
 
 PYRAMID_LEVELS = ((0.08, 1), (0.16, 2), (0.24, 3), (0.32, 2), (0.40, 2))
@@ -12,6 +14,14 @@ EPS = 1e-9
 
 def _level_label(level_pct: float) -> str:
     return f"-{int(round(level_pct * 100))}%"
+
+
+def _iso_date(value):
+    if value is None:
+        return None
+    if hasattr(value, "isoformat"):
+        return value.isoformat()[:10]
+    return str(value)[:10]
 
 
 def evaluate_daily(*, plan, funds, rounds, levels, pending_initial, market) -> dict:
@@ -44,10 +54,15 @@ def evaluate_daily(*, plan, funds, rounds, levels, pending_initial, market) -> d
                 round(float(lv["level_pct"]), 4))
     pending_initial = set(pending_initial or ())
     start_pct = float(plan.get("start_pct", 0.30))
+    high_pct = float(plan.get("high_pct", 0.70))
     total = float(plan.get("total_capital") or 0)
+    monthly = float(plan.get("monthly_amount") or 0)
+    equity_count = sum(1 for f in (funds or []) if f.get("bucket") == "equity") or 1
+    weekly_each = monthly / 4.0 / equity_count
 
     suggestions: list[dict] = []
     new_levels: list[dict] = []
+    round_updates: list[dict] = []
     errors: list[str] = []
 
     for fund in funds or []:
@@ -105,6 +120,21 @@ def evaluate_daily(*, plan, funds, rounds, levels, pending_initial, market) -> d
 
         round_id = int(round_row["round_id"])
         base = float(round_row["base_price"])
+
+        # 周定投：到期日 <= 数据日期、且综合分位 < 高估阈值才买；
+        # 高估期间不买也不推进（回落后下一次检查继续）；生成后按数据日期 + 7 推进。
+        next_due = _iso_date(round_row.get("next_dca_on"))
+        if next_due and next_due <= data_date and score < high_pct:
+            shares = suggest_buy_shares(weekly_each, price, venue)
+            new_due = (date.fromisoformat(data_date) + timedelta(days=7)).isoformat()
+            round_updates.append(dict(round_id=round_id, next_dca_on=new_due))
+            if shares is None:
+                errors.append(f"{symbol}（{name}）周定投金额不足一手，本周未买入")
+            else:
+                suggestions.append(dict(
+                    symbol=symbol, name=name, bucket="equity", action="buy",
+                    kind="dca", shares=shares, price=price, round_id=round_id))
+
         seen = triggered.get(round_id, set())
         for level_pct, units in PYRAMID_LEVELS:
             key = round(level_pct, 4)
@@ -127,4 +157,4 @@ def evaluate_daily(*, plan, funds, rounds, levels, pending_initial, market) -> d
                 level_pct=key, units=units))
 
     return {"skipped": False, "reason": "", "suggestions": suggestions,
-            "levels": new_levels, "errors": errors}
+            "levels": new_levels, "round_updates": round_updates, "errors": errors}

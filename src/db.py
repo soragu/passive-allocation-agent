@@ -355,14 +355,32 @@ class Repo:
             cols = [d[0].lower() for d in cur.description]
             return [dict(zip(cols, r)) for r in cur]
 
-    def add_suggestions(self, plan_id: int, suggestions=None, levels=None) -> int:
-        """把一次检查产生的建议与已触发档位落库（同一事务）；返回新增建议数。"""
+    def add_suggestions(self, plan_id: int, suggestions=None, levels=None,
+                        round_updates=None) -> int:
+        """把一次检查产生的建议、已触发档位与轮次更新落库（同一事务）。"""
         suggestions = suggestions or []
         levels = levels or []
-        if not suggestions and not levels:
+        round_updates = round_updates or []
+        if not suggestions and not levels and not round_updates:
             return 0
         try:
             with self.conn.cursor() as cur:
+                for upd in round_updates:
+                    sets: list[str] = []
+                    params: dict = dict(round_id=int(upd["round_id"]))
+                    if upd.get("next_dca_on"):
+                        sets.append("NEXT_DCA_ON = :next_dca_on")
+                        params["next_dca_on"] = _as_date(upd["next_dca_on"])
+                    if upd.get("original_shares") is not None:
+                        sets.append("ORIGINAL_SHARES = :original_shares")
+                        params["original_shares"] = float(upd["original_shares"])
+                    if upd.get("tp_rule"):
+                        sets.append("TP_RULE = :tp_rule")
+                        params["tp_rule"] = upd["tp_rule"]
+                    if sets:
+                        cur.execute(
+                            "UPDATE STRATEGY_ROUND SET " + ", ".join(sets)
+                            + " WHERE ROUND_ID = :round_id", params)
                 if levels:
                     cur.executemany("""
                         INSERT INTO STRATEGY_LEVEL

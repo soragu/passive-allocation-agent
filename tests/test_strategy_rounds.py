@@ -152,7 +152,12 @@ class FakeRepo:
         ids = {r["round_id"] for r in self.rounds}
         return [dict(l) for l in self.level_rows if l["round_id"] in ids]
 
-    def add_suggestions(self, plan_id, suggestions=None, levels=None):
+    def add_suggestions(self, plan_id, suggestions=None, levels=None, round_updates=None):
+        for upd in round_updates or []:
+            for r in self.rounds:
+                if r["round_id"] == int(upd["round_id"]):
+                    if upd.get("next_dca_on"):
+                        r["next_dca_on"] = upd["next_dca_on"]
         for lv in levels or []:
             self.level_rows.append(dict(
                 id=len(self.level_rows) + 1, round_id=int(lv["round_id"]),

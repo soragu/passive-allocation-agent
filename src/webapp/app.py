@@ -292,13 +292,15 @@ def create_app(repo, valuation_provider=None, catalog_provider=None,
                     by_round.setdefault(int(lv["round_id"]), []).append(
                         float(lv["level_pct"]))
             round_by_symbol = {r["symbol"]: r for r in repo.active_rounds(plan["plan_id"])}
+            equity_rows = [row for row in rows if row.get("bucket") == "equity"]
+            weekly_each = float(plan["monthly_amount"]) / 4.0 / (len(equity_rows) or 1)
             for row in rows:
                 if row.get("bucket") != "equity":
                     continue
                 rd = round_by_symbol.get(row["symbol"])
                 if rd is None:
                     round_rows.append(dict(symbol=row["symbol"], name=row["name"],
-                                           active=False))
+                                           active=False, weekly=weekly_each))
                 else:
                     lvls = sorted(set(by_round.get(int(rd["round_id"]), [])))
                     round_rows.append(dict(
@@ -307,7 +309,8 @@ def create_app(repo, valuation_provider=None, catalog_provider=None,
                         started_on=rd.get("started_on"),
                         levels_text="、".join(
                             f"-{int(round(x * 100))}%" for x in lvls) or "—",
-                        next_dca_on=rd.get("next_dca_on")))
+                        next_dca_on=rd.get("next_dca_on"),
+                        weekly=weekly_each))
         return render_template(
             "plan.html", plan=plan, rows=rows, pending=pending, history=history,
             error=error, notices=notices or [], round_rows=round_rows,
@@ -489,8 +492,9 @@ def create_app(repo, valuation_provider=None, catalog_provider=None,
             return render_plan(notices=[result["reason"]])
         suggestions = result["suggestions"]
         levels = result["levels"]
-        if suggestions or levels:
-            repo.add_suggestions(plan_id, suggestions, levels)
+        round_updates = result.get("round_updates") or []
+        if suggestions or levels or round_updates:
+            repo.add_suggestions(plan_id, suggestions, levels, round_updates)
         notices = [f"已生成 {len(suggestions)} 条新建议"]
         notices.extend(result.get("errors") or [])
         return render_plan(notices=notices)
