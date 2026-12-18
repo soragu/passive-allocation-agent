@@ -1,60 +1,10 @@
 # 被动配置助手 · 运行配置
 #
-# 权重合计必须 = 100%，否则 report 的「诊断」会报 weights_not_100 且不出交易清单。
-# 现金用保留符号 "cash" 表达，它是平衡项，不会被下「卖出」订单。
-#
-# 注意：ETF 一手 = 100 份。像 511010（国债ETF，约 142 元/份）一手就要 1.4 万，
-# 小账户的缺口可能不足一手，导致「漂移超阈值但无法按整手成交」。示例用低价 ETF。
+# 2026-12-18：旧录入页 / 目标配置 / 漂移再平衡 / 定投 / 报告 已下线；
+# 计划、选基、计划总资金、开始条件等在「计划页」向导里录入（存 Oracle），
+# 不再放在本文件。本文件目前只保留「宽基估值」页的配置。
 
-cash: 10000
-
-target:
-  - symbol: "510300"
-    name: "沪深300ETF"
-    asset_class: equity
-    tier: core
-    weight: 0.40
-  - symbol: "510500"
-    name: "中证500ETF"
-    asset_class: equity
-    tier: core
-    weight: 0.30
-  - symbol: "510880"
-    name: "中证红利ETF"
-    asset_class: equity
-    tier: core
-    weight: 0.20
-  - symbol: "cash"
-    name: "现金"
-    asset_class: cash
-    tier: core
-    weight: 0.10
-
-holdings:
-  "510300": 3000
-  "510500": 1000
-  "510880": 2000
-
-policy:
-  threshold: 0.05      # 漂移阈值（占总资产）
-  min_trade: 1000      # 最小交易额（元）
-  lot: 100             # 一手份额
-  core_min: 0.70
-  sat_max: 0.30
-
-# 定投计划（`--write-db` 时写入 DCA_PLAN；`--source db` 时从库读）。
-# 到期日（next_date <= 数据日期）报告会给出「本期定投」清单，并在成功生成报告后自动推进一个周期。
-dca:
-  - symbol: "510300"
-    amount: 2000
-    period: monthly
-    lot: 100
-    next_date: "2026-12-20"
-
-output: runs/report.md
-cache_dir: cache/price
-
-# 宽基估值页（只读展示；不参与决策、不写库）
+# 宽基估值页（只读展示 + 自选；不参与计划）
 # code 是蛋卷 index_eva 的 index_code；include/exclude 用于把基金名称匹配到指数（最长关键词优先）；
 # extra_codes 用于显式补充名称匹配不到的标的（如 510880 名称里没有「上证红利」）。
 valuation:

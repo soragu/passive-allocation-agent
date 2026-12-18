@@ -91,9 +91,14 @@ git switch -c issue/02-oracle-persistence
 | `DPY-4009 需要 10 个绑定但只给了 5 个` | MERGE 里位置绑定 `:1` 重复出现 | 改成命名绑定 `:run_id` 等 |
 | `pytest` 不存在 | 环境未安装 | 测试用标准库运行器（每个 `tests/test_*.py` 自带 `__main__`） |
 | `tempfile` 写文件报 `PermissionError` | 沙箱不允许写 AppData 临时目录 | 测试的临时文件放在仓库 `runs/` 下 |
+| `ORA-03050 invalid identifier: "LEVEL" is a reserved word` | 列名用了 Oracle 保留字（`LEVEL`） | 列名改成 `LEVEL_PCT`（`STRATEGY_LEVEL` 表同理注意） |
 
 ## 七、当前进度
 
 - 任务清单在 GitHub Issues #1–#8（本地副本在 `.scratch/passive-allocation/issues/`）；#9（宽基估值页）为本地票，待发布。
 - #1–#8 已完成并合入 `main`。
-- #9（宽基估值与标的列表页）实现于分支 `issue/09-valuation-page`，待合并。
+- #9（宽基估值与标的列表页）已合入 `main`（`b4e1ff0`）。
+- 2026-12-18：按「**除估值页外旧功能全删重做**」重构（规则见 `docs/strategy-rules.md`，全部评审项已确认）。
+  - #10 清理与基线（进行中）：删旧录入页/目标配置/漂移再平衡/定投/报告/replay/台账；保留估值页、数据源、推送；
+    新表 `WATCHLIST` / `PLAN` / `PLAN_FUND` / `STRATEGY_ROUND` / `STRATEGY_LEVEL` / `TRADE_RECORD`。
+  - 后续：#11 策略引擎、#12 计划页、#13 调度与推送、#14 估值自选。
