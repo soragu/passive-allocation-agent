@@ -19,6 +19,7 @@
     .label-适中 { color: #555; font-weight: 600; }
     .label-高估 { color: #b00020; font-weight: 600; }
     .label-数据不足 { color: #999; }
+    .label-暂无估值 { color: #999; }
     .flag { font-size: 12px; color: #b00020; border: 1px dashed #b00020;
             padding: 0 4px; border-radius: 3px; }
     .hint { color: #777; font-size: 12px; }
@@ -27,6 +28,9 @@
         padding: 3px 6px; text-align: left; font-size: 13px; }
     .badge { font-size: 12px; color: #0a7a2f; margin-right: 4px; }
     h3 { margin: 10px 0 2px; font-size: 14px; }
+    .watch { border: 1px solid #d0d7de; border-radius: 8px; padding: 12px 14px; margin: 14px 0; }
+    .watch form { display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .watch input, .watch select, .watch button { font-size: 14px; padding: 5px 8px; }
   </style>
 </head>
 <body>
@@ -37,6 +41,47 @@
 {% if view.errors %}
 <div class="errors">{% for e in view.errors %}<div>{{ e }}</div>{% endfor %}</div>
 {% endif %}
+
+{% if watch_error %}<div class="errors">{{ watch_error }}</div>{% endif %}
+<section class="watch">
+  <h2>自选（仅参考，不影响计划）</h2>
+  <p class="note">按分类添加/删除基金；只作参考，不参与计划选基与规则。</p>
+  <form method="post" action="/valuation/watchlist">
+    <input type="hidden" name="action" value="add">
+    <label>基金代码 <input type="text" name="code" placeholder="如 518880" size="10"></label>
+    <label>分类
+      <select name="category">
+        {% for key, label in watch_categories.items() %}
+        <option value="{{ key }}">{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">添加自选</button>
+  </form>
+  {% if watchlist %}
+  <table>
+    <thead><tr><th>分类</th><th>基金</th><th>添加时间</th><th></th></tr></thead>
+    <tbody>
+      {% for w in watchlist %}
+      <tr>
+        <td>{{ watch_categories.get(w.category, w.category) }}</td>
+        <td>{{ w.name }}（{{ w.code }}）</td>
+        <td>{{ w.added_at }}</td>
+        <td>
+          <form method="post" action="/valuation/watchlist">
+            <input type="hidden" name="action" value="remove">
+            <input type="hidden" name="code" value="{{ w.code }}">
+            <button type="submit">删除</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="note">暂无自选。</p>
+  {% endif %}
+</section>
 
 <div class="filters">
   <label>指数搜索 <input id="idx-q" placeholder="名称/代码"></label>
@@ -53,6 +98,7 @@
       <option value="适中">适中</option>
       <option value="高估">高估</option>
       <option value="数据不足">数据不足</option>
+      <option value="暂无估值">暂无估值</option>
     </select>
   </label>
   <label>排序

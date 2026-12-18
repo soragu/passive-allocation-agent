@@ -29,7 +29,7 @@ from datasource.eastmoney import EastmoneyPriceSource  # noqa: E402
 from fundpool import (BUCKETS, BUCKET_LABELS, CATEGORY_LABELS,  # noqa: E402
                       DEFAULT_WEIGHTS_PCT, build_catalog, parse_codes,
                       parse_positive, parse_weights_pct, plan_summary,
-                      validate_selection)
+                      validate_selection, validate_watch, WATCH_CATEGORIES)
 from trades import TradeError, initial_offers  # noqa: E402
 from strategy import evaluate_daily  # noqa: E402
 from valuation import build_view, classify  # noqa: E402
@@ -597,15 +597,46 @@ def create_app(repo, valuation_provider=None, catalog_provider=None,
         return render_plan(notices=notices)
 
     # ------------------------------------------------------------ valuation
-    @app.get("/valuation")
-    def valuation():
+    def render_valuation(error=None):
         try:
             view = valuation_provider()
         except Exception as e:  # noqa: BLE001
             view = dict(
                 data_date=None, groups=[],
                 errors=[f"页面数据加载失败：{type(e).__name__}: {e}"])
-        return render_template("valuation.html", view=view)
+        try:
+            watch = repo.watchlist()
+        except Exception:  # noqa: BLE001
+            watch = []
+        return render_template("valuation.html", view=view, watchlist=watch,
+                               watch_error=error, watch_categories=WATCH_CATEGORIES)
+
+    @app.get("/valuation")
+    def valuation():
+        return render_valuation()
+
+    @app.post("/valuation/watchlist")
+    def valuation_watchlist():
+        form = request.form
+        action = (form.get("action") or "").strip()
+        code = (form.get("code") or "").strip()
+        if action == "remove":
+            repo.remove_watch(code)
+            return redirect("/valuation")
+        if action == "add":
+            catalog, cerr = catalog_and_error()
+            if cerr:
+                return render_valuation(cerr), 400
+            item, err = validate_watch(
+                code, (form.get("category") or "").strip(), catalog)
+            if err:
+                return render_valuation(err), 400
+            try:
+                repo.add_watch(item["code"], item["name"], item["category"])
+            except ValueError as e:
+                return render_valuation(str(e)), 400
+            return redirect("/valuation")
+        return redirect("/valuation")
 
     return app
 

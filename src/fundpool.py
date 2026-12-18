@@ -30,6 +30,12 @@ CATEGORY_LABELS = {
     "dividend": "红利",
 }
 DEFAULT_WEIGHTS_PCT = {"equity": "40", "gold": "10", "defensive": "50"}
+WATCH_CATEGORIES = {
+    "equity": "偏股指数基金",
+    "gold": "黄金 ETF",
+    "dividend": "红利",
+    "bond": "债券",
+}
 
 # 用户指定的 5 个红利指数；include / exclude / extra_codes 与估值页的名称匹配逻辑一致。
 DIVIDEND_INDICES = [
@@ -117,6 +123,21 @@ def bucket_accepts(bucket: str, flags: dict) -> bool:
     if bucket == "defensive":
         return bool(flags.get("bond")) or bool(flags.get("dividend"))
     return False
+
+
+def validate_watch(code: str, category: str, catalog) -> tuple[dict | None, str | None]:
+    """校验「自选」基金是否符合所选分类（仅参考用途，不影响计划）。"""
+    if category not in WATCH_CATEGORIES:
+        return None, "自选分类非法"
+    info = (catalog or {}).get(code)
+    if info is None:
+        return None, f"代码 {code} 不存在于基金池（场内 ETF / 场外基金）"
+    flags = classify_fund(info)
+    ok = {"equity": flags["equity"], "gold": flags["gold"],
+          "dividend": flags["dividend"], "bond": flags["bond"]}[category]
+    if not ok:
+        return None, f"{code}（{info.name}）不符合「{WATCH_CATEGORIES[category]}」分类"
+    return {"code": code, "name": info.name, "category": category}, None
 
 
 def match_index_for_fund(code: str, name: str, indices_cfg) -> str | None:

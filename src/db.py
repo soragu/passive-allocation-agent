@@ -122,6 +122,44 @@ class Repo:
             row = cur.fetchone()
             return float(row[0]) if row else 0.0
 
+    # ---------------------------------------------------------------- watchlist
+    def watchlist(self) -> list[dict]:
+        with self.conn.cursor() as cur:
+            cur.execute("""
+                SELECT CODE, NAME, CATEGORY, ADDED_AT
+                  FROM WATCHLIST
+                 ORDER BY ADDED_AT, CODE
+            """)
+            cols = [d[0].lower() for d in cur.description]
+            return [dict(zip(cols, r)) for r in cur]
+
+    def add_watch(self, code: str, name: str, category: str):
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute("SELECT 1 FROM WATCHLIST WHERE CODE = :c",
+                            dict(c=str(code)))
+                if cur.fetchone() is not None:
+                    raise ValueError("该基金已在自选中")
+                cur.execute("""
+                    INSERT INTO WATCHLIST (CODE, NAME, CATEGORY)
+                    VALUES (:code, :name, :category)
+                """, dict(code=str(code), name=str(name), category=str(category)))
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+
+    def remove_watch(self, code: str) -> int:
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute("DELETE FROM WATCHLIST WHERE CODE = :c", dict(c=str(code)))
+                n = int(cur.rowcount or 0)
+            self.conn.commit()
+            return n
+        except Exception:
+            self.conn.rollback()
+            raise
+
     def plan_fund_symbols(self) -> set[str]:
         """所有计划里选中的标的（用于估值页的「我的配置」标记）。"""
         with self.conn.cursor() as cur:
