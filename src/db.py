@@ -237,7 +237,7 @@ class Repo:
         try:
             with self.conn.cursor() as cur:
                 cur.execute("""
-                    SELECT ID, SYMBOL, ACTION, STATUS
+                    SELECT ID, SYMBOL, ACTION, STATUS, PLAN_ID, BUCKET, KIND
                       FROM TRADE_RECORD
                      WHERE ID = :id
                        FOR UPDATE
@@ -248,6 +248,9 @@ class Repo:
                 if str(row[3]) != "pending":
                     raise TradeError("该建议已处理，不能重复确认")
                 symbol, action = str(row[1]), str(row[2])
+                plan_id = int(row[4])
+                bucket = row[5]
+                kind = row[6]
                 cur.execute("SELECT CASH_BALANCE FROM ACCOUNT WHERE ID = 1")
                 crow = cur.fetchone()
                 cash = float(crow[0]) if crow else 0.0
@@ -291,6 +294,20 @@ class Repo:
                      WHERE ID = :id
                 """, dict(shares=float(exec_shares), price=float(exec_price),
                           id=int(trade_id)))
+                if str(kind) == "initial" and str(bucket) == "equity":
+                    cur.execute("""
+                        SELECT COUNT(*) FROM STRATEGY_ROUND
+                         WHERE PLAN_ID = :p AND SYMBOL = :s AND STATUS = 'active'
+                    """, dict(p=plan_id, s=symbol))
+                    if int(cur.fetchone()[0]) > 0:
+                        raise TradeError("该基金已有进行中的轮次，不能重复建仓")
+                    cur.execute("""
+                        INSERT INTO STRATEGY_ROUND
+                            (PLAN_ID, SYMBOL, STARTED_ON, BASE_PRICE, NEXT_DCA_ON, STATUS)
+                        VALUES (:plan_id, :symbol, TRUNC(SYSDATE), :price,
+                                TRUNC(SYSDATE) + 7, 'active')
+                    """, dict(plan_id=plan_id, symbol=symbol,
+                              price=float(exec_price)))
             self.conn.commit()
         except Exception:
             self.conn.rollback()
@@ -308,6 +325,74 @@ class Repo:
                 if cur.rowcount == 0:
                     raise TradeError("该建议已处理或不存在")
             self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+
+    # ---------------------------------------------------------------- rounds
+    def active_rounds(self, plan_id: int) -> list[dict]:
+        with self.conn.cursor() as cur:
+            cur.execute("""
+                SELECT ROUND_ID, PLAN_ID, SYMBOL, STARTED_ON, BASE_PRICE,
+                       ORIGINAL_SHARES, TP_RULE, NEXT_DCA_ON, STATUS
+                  FROM STRATEGY_ROUND
+                 WHERE PLAN_ID = :plan_id AND STATUS = 'active'
+                 ORDER BY ROUND_ID
+            """, dict(plan_id=int(plan_id)))
+            cols = [d[0].lower() for d in cur.description]
+            return [dict(zip(cols, r)) for r in cur]
+
+    def round_levels(self, plan_id: int) -> list[dict]:
+        with self.conn.cursor() as cur:
+            cur.execute("""
+                SELECT l.ID, l.ROUND_ID, l.KIND, l.LEVEL_PCT, l.TRIGGERED_ON,
+                       l.PRICE, l.SHARES
+                  FROM STRATEGY_LEVEL l
+                  JOIN STRATEGY_ROUND r ON r.ROUND_ID = l.ROUND_ID
+                 WHERE r.PLAN_ID = :plan_id
+                 ORDER BY l.ROUND_ID, l.ID
+            """, dict(plan_id=int(plan_id)))
+            cols = [d[0].lower() for d in cur.description]
+            return [dict(zip(cols, r)) for r in cur]
+
+    def add_suggestions(self, plan_id: int, suggestions=None, levels=None) -> int:
+        """把一次检查产生的建议与已触发档位落库（同一事务）；返回新增建议数。"""
+        suggestions = suggestions or []
+        levels = levels or []
+        if not suggestions and not levels:
+            return 0
+        try:
+            with self.conn.cursor() as cur:
+                if levels:
+                    cur.executemany("""
+                        INSERT INTO STRATEGY_LEVEL
+                            (ROUND_ID, KIND, LEVEL_PCT, TRIGGERED_ON, PRICE, SHARES)
+                        VALUES (:round_id, :kind, :level_pct, TRUNC(SYSDATE),
+                                :price, :shares)
+                    """, [dict(round_id=int(lv["round_id"]),
+                               kind=lv.get("kind") or "pyramid",
+                               level_pct=float(lv["level_pct"]),
+                               price=float(lv["price"]),
+                               shares=float(lv.get("shares") or 0.0))
+                          for lv in levels])
+                if suggestions:
+                    cur.executemany("""
+                        INSERT INTO TRADE_RECORD
+                            (PLAN_ID, ROUND_ID, SYMBOL, BUCKET, ACTION, KIND,
+                             SUGGEST_SHARES, SUGGEST_PRICE)
+                        VALUES (:plan_id, :round_id, :symbol, :bucket, :action,
+                                :kind, :suggest_shares, :suggest_price)
+                    """, [dict(plan_id=int(plan_id),
+                               round_id=(int(s["round_id"])
+                                         if s.get("round_id") is not None else None),
+                               symbol=s["symbol"], bucket=s.get("bucket"),
+                               action=s.get("action") or "buy",
+                               kind=s.get("kind") or "initial",
+                               suggest_shares=float(s["shares"]),
+                               suggest_price=float(s["price"]))
+                          for s in suggestions])
+            self.conn.commit()
+            return len(suggestions)
         except Exception:
             self.conn.rollback()
             raise

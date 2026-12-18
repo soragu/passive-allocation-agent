@@ -42,6 +42,12 @@
 {% if created %}<p class="ok">计划已创建。</p>{% endif %}
 {% if updated %}<p class="ok">成交记录已更新。</p>{% endif %}
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if notices %}
+<section class="card">
+  <h2>检查结果</h2>
+  <ul>{% for n in notices %}<li>{{ n }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
 
 {% if plan is none %}
   <section class="card">
@@ -62,6 +68,10 @@
     <p>开始条件：每只偏股基金对应指数的综合分位 ≤
        {{ "%.0f"|format(plan.start_pct * 100) }}%（低估）时各自开始。</p>
     <p class="note">计划总资金创建后不可修改。</p>
+    <form method="post" action="/plan/check" style="margin-top:10px">
+      <button type="submit">运行检查（手动）</button>
+      <span class="note">按最新交易日数据检查一次；非交易日空跑。</span>
+    </form>
   </section>
 
   <section class="card">
@@ -85,6 +95,31 @@
       </tbody>
     </table>
     <p class="note">初始买入：偏股每只买第 1 份（目标金额的 1/10）；黄金、债券/红利按各自目标金额买满。</p>
+  </section>
+
+  <section class="card">
+    <h2>偏股轮次状态</h2>
+    {% if round_rows %}
+    <table>
+      <thead>
+        <tr><th>基金</th><th>状态</th><th>基准价 P0</th>
+            <th>已触发档位</th><th>下次定投日</th></tr>
+      </thead>
+      <tbody>
+        {% for r in round_rows %}
+        <tr>
+          <td>{{ r.name }}<span class="code">{{ r.symbol }}</span></td>
+          <td>{% if r.active %}进行中{% else %}未开始（等待低估）{% endif %}</td>
+          <td>{% if r.active %}{{ "%.3f"|format(r.base_price) }}{% else %}—{% endif %}</td>
+          <td>{% if r.active %}{{ r.levels_text }}{% else %}—{% endif %}</td>
+          <td>{% if r.active and r.next_dca_on is not none %}{{ r.next_dca_on }}{% else %}—{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="note">当前计划没有偏股基金。</p>
+    {% endif %}
   </section>
 
   {% if pending %}

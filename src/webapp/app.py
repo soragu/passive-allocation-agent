@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1]
@@ -24,12 +25,14 @@ import yaml  # noqa: E402
 
 from datasource import (DanjuanValuationSource, EastmoneyFundSource,  # noqa: E402
                         SinaUniverseSource)
+from datasource.eastmoney import EastmoneyPriceSource  # noqa: E402
 from fundpool import (BUCKETS, BUCKET_LABELS, CATEGORY_LABELS,  # noqa: E402
                       DEFAULT_WEIGHTS_PCT, build_catalog, parse_codes,
                       parse_positive, parse_weights_pct, plan_summary,
                       validate_selection)
 from trades import TradeError, initial_offers  # noqa: E402
-from valuation import build_view  # noqa: E402
+from strategy import evaluate_daily  # noqa: E402
+from valuation import build_view, classify  # noqa: E402
 
 ROOT = SRC.parent
 HOST = "127.0.0.1"
@@ -115,6 +118,54 @@ def _make_catalog_provider(cfg: dict):
     return provider
 
 
+def _now_cn_date() -> str:
+    """当前北京时间日期（YYYY-MM-DD）；不依赖 tzdata。"""
+    return (datetime.utcnow() + timedelta(hours=8)).date().isoformat()
+
+
+def _make_market_provider(cfg: dict):
+    """日检用行情 / 估值快照：最新交易日、各偏股基金价格与日期、各指数综合分位。"""
+    ttl = float(((cfg or {}).get("valuation") or {}).get("cache_ttl_hours") or 6) * 3600
+
+    def provider(equity_funds):
+        price_src = EastmoneyPriceSource(cache_dir=ROOT / "cache" / "price")
+        idx = price_src.daily_index("000300")
+        data_date = str(idx.iloc[-1]["date"])[:10]
+        run_date = _now_cn_date()
+
+        vals = DanjuanValuationSource(
+            cache_dir=ROOT / "cache" / "valuation", ttl_seconds=ttl).indices()
+        scores = {
+            r["code"]: {"score": classify(r.get("pe_pct"), r.get("pb_pct"))["score"],
+                        "date": r.get("data_date")}
+            for r in vals
+        }
+
+        prices: dict[str, dict] = {}
+        nav_rows = None
+        for fund in equity_funds or []:
+            symbol = fund["symbol"]
+            if (fund.get("venue") or "etf") == "etf":
+                df = price_src.daily(symbol)
+                if len(df):
+                    last = df.iloc[-1]
+                    prices[symbol] = {"price": float(last["close"]),
+                                      "date": str(last["date"])[:10]}
+            else:
+                if nav_rows is None:
+                    fs = EastmoneyFundSource(cache_dir=ROOT / "cache" / "valuation",
+                                             ttl_seconds=ttl)
+                    nav_rows = {r["code"]: r for r in fs.nav()}
+                row = nav_rows.get(symbol)
+                if row:
+                    prices[symbol] = {"price": float(row["nav"]),
+                                      "date": row.get("date")}
+        return {"run_date": run_date, "data_date": data_date,
+                "prices": prices, "scores": scores}
+
+    return provider
+
+
 # ---------------------------------------------------------------- wizard helpers
 def _parse_state(raw) -> dict:
     try:
@@ -169,7 +220,8 @@ def _render_wizard(step: int, state: dict, errors: list[str], *,
     )
 
 
-def create_app(repo, valuation_provider=None, catalog_provider=None) -> Flask:
+def create_app(repo, valuation_provider=None, catalog_provider=None,
+               market_provider=None) -> Flask:
     app = Flask(__name__)
     cfg = _load_settings()
     vcfg = (cfg or {}).get("valuation") or {}
@@ -182,6 +234,8 @@ def create_app(repo, valuation_provider=None, catalog_provider=None) -> Flask:
         valuation_provider = _make_valuation_provider(repo, cfg)
     if catalog_provider is None:
         catalog_provider = _make_catalog_provider(cfg)
+    if market_provider is None:
+        market_provider = _make_market_provider(cfg)
 
     def catalog_and_error():
         try:
@@ -189,15 +243,22 @@ def create_app(repo, valuation_provider=None, catalog_provider=None) -> Flask:
         except Exception as e:  # noqa: BLE001
             return None, f"基金池数据不可用：{type(e).__name__}: {e}"
 
+    def market_and_error(equity_funds):
+        try:
+            return market_provider(equity_funds), None
+        except Exception as e:  # noqa: BLE001
+            return None, f"行情/估值数据不可用：{type(e).__name__}: {e}"
+
     def render_wizard(step, state, errors, **kw):
         return _render_wizard(step, state, errors, start_pct=start_pct, **kw)
 
     # ------------------------------------------------------------ plan page
-    def render_plan(error=None):
+    def render_plan(error=None, notices=None):
         plan = repo.latest_plan()
         rows: list[dict] = []
         pending: list[dict] = []
         history: list[dict] = []
+        round_rows: list[dict] = []
         if plan is not None:
             funds = repo.plan_funds(plan["plan_id"])
             weights = {"equity": float(plan["equity_weight"]),
@@ -221,9 +282,31 @@ def create_app(repo, valuation_provider=None, catalog_provider=None) -> Flask:
                     else:
                         t["amount"] = None
                     history.append(t)
+            by_round: dict[int, list[float]] = {}
+            for lv in repo.round_levels(plan["plan_id"]):
+                if lv.get("kind") == "pyramid":
+                    by_round.setdefault(int(lv["round_id"]), []).append(
+                        float(lv["level_pct"]))
+            round_by_symbol = {r["symbol"]: r for r in repo.active_rounds(plan["plan_id"])}
+            for row in rows:
+                if row.get("bucket") != "equity":
+                    continue
+                rd = round_by_symbol.get(row["symbol"])
+                if rd is None:
+                    round_rows.append(dict(symbol=row["symbol"], name=row["name"],
+                                           active=False))
+                else:
+                    lvls = sorted(set(by_round.get(int(rd["round_id"]), [])))
+                    round_rows.append(dict(
+                        symbol=row["symbol"], name=row["name"], active=True,
+                        base_price=float(rd["base_price"]),
+                        started_on=rd.get("started_on"),
+                        levels_text="、".join(
+                            f"-{int(round(x * 100))}%" for x in lvls) or "—",
+                        next_dca_on=rd.get("next_dca_on")))
         return render_template(
             "plan.html", plan=plan, rows=rows, pending=pending, history=history,
-            error=error,
+            error=error, notices=notices or [], round_rows=round_rows,
             created=request.args.get("created") == "1",
             updated=request.args.get("updated") == "1",
             status_labels={"active": "进行中", "paused": "已暂停", "ended": "已结束"})
@@ -351,6 +434,37 @@ def create_app(repo, valuation_provider=None, catalog_provider=None) -> Flask:
                 return render_plan(error=str(e)), 400
             return redirect("/?updated=1")
         return redirect("/")
+
+    # ------------------------------------------------------------ daily check
+    @app.post("/plan/check")
+    def plan_check():
+        plan = repo.latest_plan()
+        if plan is None:
+            return redirect("/")
+        if plan.get("status") != "active":
+            return render_plan(notices=["计划当前不是进行中，未运行检查"])
+        plan_id = int(plan["plan_id"])
+        funds = repo.plan_funds(plan_id)
+        equity = [f for f in funds if f.get("bucket") == "equity"]
+        market, merr = market_and_error(equity)
+        if merr:
+            return render_plan(notices=[merr])
+        pending_initial = {t["symbol"] for t in repo.trades(plan_id)
+                           if t.get("status") == "pending"
+                           and t.get("kind") == "initial"}
+        result = evaluate_daily(
+            plan=plan, funds=funds, rounds=repo.active_rounds(plan_id),
+            levels=repo.round_levels(plan_id),
+            pending_initial=pending_initial, market=market)
+        if result["skipped"]:
+            return render_plan(notices=[result["reason"]])
+        suggestions = result["suggestions"]
+        levels = result["levels"]
+        if suggestions or levels:
+            repo.add_suggestions(plan_id, suggestions, levels)
+        notices = [f"已生成 {len(suggestions)} 条新建议"]
+        notices.extend(result.get("errors") or [])
+        return render_plan(notices=notices)
 
     # ------------------------------------------------------------ valuation
     @app.get("/valuation")
