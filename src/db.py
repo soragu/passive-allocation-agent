@@ -397,6 +397,37 @@ class Repo:
             self.conn.rollback()
             raise
 
+    def set_plan_status(self, plan_id: int, status: str):
+        """切换计划状态；结束计划时把待确认建议一并标为 skipped。"""
+        try:
+            with self.conn.cursor() as cur:
+                if status == "paused":
+                    cur.execute("""
+                        UPDATE PLAN SET STATUS = 'paused', PAUSED_AT = SYSTIMESTAMP
+                         WHERE PLAN_ID = :p
+                    """, dict(p=int(plan_id)))
+                elif status == "active":
+                    cur.execute("""
+                        UPDATE PLAN SET STATUS = 'active', PAUSED_AT = NULL
+                         WHERE PLAN_ID = :p
+                    """, dict(p=int(plan_id)))
+                elif status == "ended":
+                    cur.execute("""
+                        UPDATE PLAN SET STATUS = 'ended', ENDED_AT = SYSTIMESTAMP
+                         WHERE PLAN_ID = :p
+                    """, dict(p=int(plan_id)))
+                    cur.execute("""
+                        UPDATE TRADE_RECORD
+                           SET STATUS = 'skipped', CONFIRMED_AT = SYSTIMESTAMP
+                         WHERE PLAN_ID = :p AND STATUS = 'pending'
+                    """, dict(p=int(plan_id)))
+                else:
+                    raise ValueError(f"unknown plan status: {status}")
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+
 
 def main(argv: list[str] | None = None) -> int:
     import argparse
