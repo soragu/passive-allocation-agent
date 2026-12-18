@@ -22,6 +22,17 @@
     th, td { border-bottom: 1px solid #eaeef2; padding: 7px 6px; text-align: left; }
     th { color: #656d76; font-weight: 600; }
     .code { color: #656d76; font-size: 12px; margin-left: 4px; }
+    .error { background: #ffebe9; border: 1px solid #ff8182; padding: 8px 12px;
+             border-radius: 6px; }
+    .trade { border-top: 1px solid #eaeef2; padding: 10px 0; }
+    .trade-head { font-size: 14px; margin-bottom: 4px; }
+    .trade form { margin-top: 6px; display: flex; gap: 10px; align-items: center;
+                  flex-wrap: wrap; }
+    input[type="text"] { font-size: 14px; padding: 6px 8px; border: 1px solid #d0d7de;
+                         border-radius: 6px; font-family: inherit; }
+    button { padding: 6px 12px; border-radius: 6px; border: 1px solid #0969da;
+             background: #0969da; color: #fff; cursor: pointer; font-size: 13px; }
+    button.ghost { background: #fff; color: #0969da; }
   </style>
 </head>
 <body>
@@ -29,6 +40,8 @@
 <h1>定投计划</h1>
 
 {% if created %}<p class="ok">计划已创建。</p>{% endif %}
+{% if updated %}<p class="ok">成交记录已更新。</p>{% endif %}
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
 
 {% if plan is none %}
   <section class="card">
@@ -72,6 +85,61 @@
       </tbody>
     </table>
     <p class="note">初始买入：偏股每只买第 1 份（目标金额的 1/10）；黄金、债券/红利按各自目标金额买满。</p>
+  </section>
+
+  {% if pending %}
+  <section class="card">
+    <h2>待确认建议</h2>
+    <p class="note">每笔单独确认；可改实际成交价与实际份额；确认后自动更新现金与持仓；跳过不改账户。</p>
+    {% for t in pending %}
+    <div class="trade">
+      <div class="trade-head">
+        <strong>{{ t.kind_label }}</strong> · {{ t.action_label }} ·
+        {{ t.name }}<span class="code">{{ t.symbol }}</span>
+        <span class="note">（{{ t.bucket_label }} / {{ t.category_label }}）</span>
+      </div>
+      <div class="note">建议价 {{ "%.3f"|format(t.suggest_price) }} ·
+        建议份额 {{ "%.2f"|format(t.suggest_shares) }} ·
+        建议金额 {{ "%.2f"|format(t.suggest_amount) }} 元</div>
+      <form method="post" action="/plan/trades/{{ t.id }}">
+        <label>实际成交价
+          <input type="text" name="exec_price" value="{{ '%.3f'|format(t.suggest_price) }}" size="8">
+        </label>
+        <label>实际份额
+          <input type="text" name="exec_shares" value="{{ '%.2f'|format(t.suggest_shares) }}" size="10">
+        </label>
+        <button type="submit" name="action" value="confirm">确认成交</button>
+        <button type="submit" name="action" value="skip" class="ghost">跳过</button>
+      </form>
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <h2>计划成交记录</h2>
+    {% if history %}
+    <table>
+      <thead>
+        <tr><th>状态</th><th>基金</th><th>动作 / 原因</th>
+            <th>实际成交价</th><th>实际份额</th><th>日期</th></tr>
+      </thead>
+      <tbody>
+        {% for t in history %}
+        <tr>
+          <td>{{ t.status_label }}</td>
+          <td>{{ t.name }}<span class="code">{{ t.symbol }}</span></td>
+          <td>{{ t.action_label }} · {{ t.kind_label }}</td>
+          <td>{% if t.exec_price is not none %}{{ "%.3f"|format(t.exec_price) }}{% else %}—{% endif %}</td>
+          <td>{% if t.exec_shares is not none %}{{ "%.2f"|format(t.exec_shares) }}{% else %}—{% endif %}</td>
+          <td>{% if t.exec_on is not none %}{{ t.exec_on }}{% else %}—{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="note">暂无成交记录。</p>
+    {% endif %}
   </section>
 {% endif %}
 </body>

@@ -28,11 +28,17 @@ from fundpool import (BUCKETS, BUCKET_LABELS, CATEGORY_LABELS,  # noqa: E402
                       DEFAULT_WEIGHTS_PCT, build_catalog, parse_codes,
                       parse_positive, parse_weights_pct, plan_summary,
                       validate_selection)
+from trades import TradeError, initial_offers  # noqa: E402
 from valuation import build_view  # noqa: E402
 
 ROOT = SRC.parent
 HOST = "127.0.0.1"
 PORT = 5173
+
+ACTION_LABELS = {"buy": "买入", "sell": "卖出"}
+KIND_LABELS = {"initial": "初始买入", "pyramid": "金字塔买入", "tp": "止盈",
+               "dca": "周定投", "rebalance": "再平衡"}
+STATUS_LABELS = {"pending": "待确认", "confirmed": "已确认", "skipped": "已跳过"}
 
 
 def _load_settings() -> dict:
@@ -187,10 +193,11 @@ def create_app(repo, valuation_provider=None, catalog_provider=None) -> Flask:
         return _render_wizard(step, state, errors, start_pct=start_pct, **kw)
 
     # ------------------------------------------------------------ plan page
-    @app.get("/")
-    def plan_page():
+    def render_plan(error=None):
         plan = repo.latest_plan()
         rows: list[dict] = []
+        pending: list[dict] = []
+        history: list[dict] = []
         if plan is not None:
             funds = repo.plan_funds(plan["plan_id"])
             weights = {"equity": float(plan["equity_weight"]),
@@ -199,10 +206,31 @@ def create_app(repo, valuation_provider=None, catalog_provider=None) -> Flask:
             rows = _label_rows(plan_summary(
                 funds, weights, float(plan["total_capital"]),
                 float(plan["monthly_amount"])))
+            for t in repo.trades(plan["plan_id"]):
+                t["action_label"] = ACTION_LABELS.get(t.get("action"), t.get("action"))
+                t["kind_label"] = KIND_LABELS.get(t.get("kind"), t.get("kind"))
+                t["status_label"] = STATUS_LABELS.get(t.get("status"), t.get("status"))
+                t["bucket_label"] = BUCKET_LABELS.get(t.get("bucket"), t.get("bucket"))
+                t["category_label"] = CATEGORY_LABELS.get(t.get("category"), t.get("category"))
+                if t.get("status") == "pending":
+                    t["suggest_amount"] = float(t["suggest_shares"]) * float(t["suggest_price"])
+                    pending.append(t)
+                else:
+                    if t.get("exec_shares") is not None and t.get("exec_price") is not None:
+                        t["amount"] = float(t["exec_shares"]) * float(t["exec_price"])
+                    else:
+                        t["amount"] = None
+                    history.append(t)
         return render_template(
-            "plan.html", plan=plan, rows=rows,
+            "plan.html", plan=plan, rows=rows, pending=pending, history=history,
+            error=error,
             created=request.args.get("created") == "1",
+            updated=request.args.get("updated") == "1",
             status_labels={"active": "进行中", "paused": "已暂停", "ended": "已结束"})
+
+    @app.get("/")
+    def plan_page():
+        return render_plan()
 
     # ------------------------------------------------------------ wizard
     @app.get("/plan/new")
@@ -274,15 +302,55 @@ def create_app(repo, valuation_provider=None, catalog_provider=None) -> Flask:
             total, terr = parse_positive(state.get("total"), "计划总资金")
             if terr:
                 errors.append(terr)
+            rows = None
+            initial_total = leftover = None
+            offers = None
+            if not errors:
+                rows = _label_rows(plan_summary(
+                    spec["funds"], spec["weights"], total, spec["monthly"]))
+                initial_total = sum(r["initial"] for r in rows)
+                leftover = total - initial_total
+                offers, errors = initial_offers(rows, catalog)
             if errors:
+                if rows is not None:
+                    return render_wizard(
+                        5, state, errors, rows=rows,
+                        spec={**spec, "total": total},
+                        initial_total=initial_total, leftover=leftover)
                 return render_wizard(5, state, errors)
             repo.create_plan(
                 total_capital=total, monthly_amount=spec["monthly"],
                 start_pct=start_pct, high_pct=high_pct,
-                weights=spec["weights"], funds=spec["funds"])
+                weights=spec["weights"], funds=spec["funds"],
+                trades=offers)
             return redirect("/?created=1")
 
         return redirect("/plan/new")
+
+    # ------------------------------------------------------------ trades
+    @app.post("/plan/trades/<int:trade_id>")
+    def trade_action(trade_id: int):
+        if repo.latest_plan() is None:
+            return redirect("/")
+        action = (request.form.get("action") or "").strip()
+        if action == "skip":
+            try:
+                repo.skip_trade(trade_id)
+            except TradeError as e:
+                return render_plan(error=str(e)), 400
+            return redirect("/?updated=1")
+        if action == "confirm":
+            try:
+                exec_price = float(request.form.get("exec_price") or "")
+                exec_shares = float(request.form.get("exec_shares") or "")
+            except ValueError:
+                return render_plan(error="实际成交价与实际份额必须是数字"), 400
+            try:
+                repo.confirm_trade(trade_id, exec_price, exec_shares)
+            except TradeError as e:
+                return render_plan(error=str(e)), 400
+            return redirect("/?updated=1")
+        return redirect("/")
 
     # ------------------------------------------------------------ valuation
     @app.get("/valuation")

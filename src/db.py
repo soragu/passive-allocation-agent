@@ -18,6 +18,8 @@ import oracledb
 import pandas as pd
 from dotenv import load_dotenv
 
+from trades import TradeError, confirm_effect
+
 ROOT = Path(__file__).resolve().parent.parent
 SCHEMA_SQL = ROOT / "sql" / "01_schema.sql"
 
@@ -146,7 +148,7 @@ class Repo:
             return [dict(zip(cols, r)) for r in cur]
 
     def create_plan(self, *, total_capital, monthly_amount, start_pct, high_pct,
-                    weights, funds) -> int:
+                    weights, funds, trades=None) -> int:
         """创建 active 计划 + 选基，并把 T 计入账户现金；返回 plan_id（事务）。"""
         buckets = ("equity", "gold", "defensive")
         counts = {b: sum(1 for f in funds if f["bucket"] == b) for b in buckets}
@@ -184,6 +186,18 @@ class Repo:
                     VALUES (:plan_id, :symbol, :name, :bucket, :category,
                             :index_code, :weight, :venue)
                 """, rows)
+                if trades:
+                    cur.executemany("""
+                        INSERT INTO TRADE_RECORD (PLAN_ID, SYMBOL, BUCKET, ACTION, KIND,
+                                                  SUGGEST_SHARES, SUGGEST_PRICE)
+                        VALUES (:plan_id, :symbol, :bucket, :action, :kind,
+                                :suggest_shares, :suggest_price)
+                    """, [dict(
+                        plan_id=plan_id, symbol=t["symbol"], bucket=t.get("bucket"),
+                        action=t.get("action") or "buy",
+                        kind=t.get("kind") or "initial",
+                        suggest_shares=float(t["shares"]),
+                        suggest_price=float(t["price"])) for t in trades])
                 cur.execute("""
                     MERGE INTO ACCOUNT t
                     USING (SELECT 1 AS ID FROM dual) s ON (t.ID = s.ID)
@@ -195,6 +209,105 @@ class Repo:
                 """, dict(add_upd=float(total_capital), add_ins=float(total_capital)))
             self.conn.commit()
             return plan_id
+        except Exception:
+            self.conn.rollback()
+            raise
+
+    # ---------------------------------------------------------------- trades
+    def trades(self, plan_id: int) -> list[dict]:
+        """计划下全部建议与成交记录（pending 在前，其余按 ID）。"""
+        with self.conn.cursor() as cur:
+            cur.execute("""
+                SELECT t.ID, t.PLAN_ID, t.ROUND_ID, t.SYMBOL,
+                       f.NAME, t.BUCKET, f.CATEGORY, f.VENUE,
+                       t.ACTION, t.KIND, t.SUGGEST_SHARES, t.SUGGEST_PRICE,
+                       t.EXEC_SHARES, t.EXEC_PRICE, t.EXEC_ON, t.STATUS,
+                       t.CREATED_AT, t.CONFIRMED_AT
+                  FROM TRADE_RECORD t
+                  LEFT JOIN PLAN_FUND f
+                    ON f.PLAN_ID = t.PLAN_ID AND f.SYMBOL = t.SYMBOL
+                 WHERE t.PLAN_ID = :plan_id
+                 ORDER BY CASE t.STATUS WHEN 'pending' THEN 0 ELSE 1 END, t.ID
+            """, dict(plan_id=int(plan_id)))
+            cols = [d[0].lower() for d in cur.description]
+            return [dict(zip(cols, r)) for r in cur]
+
+    def confirm_trade(self, trade_id: int, exec_price: float, exec_shares: float):
+        """确认一笔建议的成交：校验现金/持仓 → 更新账户与持仓 → 标记 confirmed（事务）。"""
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute("""
+                    SELECT ID, SYMBOL, ACTION, STATUS
+                      FROM TRADE_RECORD
+                     WHERE ID = :id
+                       FOR UPDATE
+                """, dict(id=int(trade_id)))
+                row = cur.fetchone()
+                if row is None:
+                    raise TradeError("建议不存在")
+                if str(row[3]) != "pending":
+                    raise TradeError("该建议已处理，不能重复确认")
+                symbol, action = str(row[1]), str(row[2])
+                cur.execute("SELECT CASH_BALANCE FROM ACCOUNT WHERE ID = 1")
+                crow = cur.fetchone()
+                cash = float(crow[0]) if crow else 0.0
+                cur.execute("SELECT SHARES FROM HOLDINGS WHERE SYMBOL = :s",
+                            dict(s=symbol))
+                hrow = cur.fetchone()
+                held = float(hrow[0]) if hrow else 0.0
+                error, new_cash, new_held = confirm_effect(
+                    action, exec_shares, exec_price, cash, held)
+                if error:
+                    raise TradeError(error)
+                cur.execute("""
+                    UPDATE ACCOUNT
+                       SET CASH_BALANCE = :cash, UPDATED_AT = SYSTIMESTAMP
+                     WHERE ID = 1
+                """, dict(cash=new_cash))
+                if cur.rowcount == 0:
+                    cur.execute(
+                        "INSERT INTO ACCOUNT (ID, CASH_BALANCE) VALUES (1, :cash)",
+                        dict(cash=new_cash))
+                if new_held <= 0:
+                    cur.execute("DELETE FROM HOLDINGS WHERE SYMBOL = :s",
+                                dict(s=symbol))
+                else:
+                    cur.execute("""
+                        MERGE INTO HOLDINGS t
+                        USING (SELECT :sym_m AS SYMBOL FROM dual) s
+                           ON (t.SYMBOL = s.SYMBOL)
+                        WHEN MATCHED THEN
+                            UPDATE SET t.SHARES = :shares_upd,
+                                       t.UPDATED_AT = SYSTIMESTAMP
+                        WHEN NOT MATCHED THEN
+                            INSERT (SYMBOL, SHARES) VALUES (:sym_ins, :shares_ins)
+                    """, dict(sym_m=symbol, shares_upd=new_held,
+                              sym_ins=symbol, shares_ins=new_held))
+                cur.execute("""
+                    UPDATE TRADE_RECORD
+                       SET EXEC_SHARES = :shares, EXEC_PRICE = :price,
+                           EXEC_ON = TRUNC(SYSDATE), STATUS = 'confirmed',
+                           CONFIRMED_AT = SYSTIMESTAMP
+                     WHERE ID = :id
+                """, dict(shares=float(exec_shares), price=float(exec_price),
+                          id=int(trade_id)))
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+
+    def skip_trade(self, trade_id: int):
+        """跳过一条待确认建议（不改账户）。"""
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute("""
+                    UPDATE TRADE_RECORD
+                       SET STATUS = 'skipped', CONFIRMED_AT = SYSTIMESTAMP
+                     WHERE ID = :id AND STATUS = 'pending'
+                """, dict(id=int(trade_id)))
+                if cur.rowcount == 0:
+                    raise TradeError("该建议已处理或不存在")
+            self.conn.commit()
         except Exception:
             self.conn.rollback()
             raise

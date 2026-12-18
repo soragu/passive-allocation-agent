@@ -18,11 +18,11 @@ from webapp.app import create_app  # noqa: E402
 
 
 CATALOG = {
-    "510300": FundInfo("510300", "沪深300ETF华泰柏瑞", "指数型-股票", "etf"),
+    "510300": FundInfo("510300", "沪深300ETF华泰柏瑞", "指数型-股票", "etf", 4.0),
     "510500": FundInfo("510500", "中证500ETF", "指数型-股票", "etf"),
-    "518880": FundInfo("518880", "黄金ETF华安", "指数型-其他", "etf"),
+    "518880": FundInfo("518880", "黄金ETF华安", "指数型-其他", "etf", 7.5),
     "159937": FundInfo("159937", "黄金9999", "指数型-其他", "etf"),
-    "510880": FundInfo("510880", "红利ETF华泰柏瑞", "指数型-股票", "etf"),
+    "510880": FundInfo("510880", "红利ETF华泰柏瑞", "指数型-股票", "etf", 3.4),
     "511010": FundInfo("511010", "国债ETF", "指数型-固收", "etf"),
     "000999": FundInfo("000999", "易方达纯债债券A", "债券型-长债", "otc"),
     "512100": FundInfo("512100", "中证1000增强ETF", "指数型-股票", "etf"),
@@ -153,6 +153,9 @@ class FakeRepo:
 
     def plan_funds(self, plan_id):
         return self.funds
+
+    def trades(self, plan_id):
+        return []
 
     def create_plan(self, **kw):
         self.created = kw

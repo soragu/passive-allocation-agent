@@ -54,6 +54,15 @@ class FundInfo:
     name: str
     type: str = ""
     venue: str = "etf"    # etf / otc
+    price: float | None = None
+    price_date: str | None = None
+
+
+def _num(value) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def build_catalog(etf_rows, fund_rows, fund_types) -> dict[str, FundInfo]:
@@ -67,12 +76,16 @@ def build_catalog(etf_rows, fund_rows, fund_types) -> dict[str, FundInfo]:
         code = str(row.get("code") or "").strip()
         name = str(row.get("name") or "").strip()
         if code and name:
-            catalog[code] = FundInfo(code=code, name=name, type=types.get(code, ""), venue="etf")
+            catalog[code] = FundInfo(
+                code=code, name=name, type=types.get(code, ""), venue="etf",
+                price=_num(row.get("price")), price_date=row.get("date"))
     for row in (fund_rows or []):
         code = str(row.get("code") or "").strip()
         name = str(row.get("name") or "").strip()
         if code and name and code not in catalog:
-            catalog[code] = FundInfo(code=code, name=name, type=types.get(code, ""), venue="otc")
+            catalog[code] = FundInfo(
+                code=code, name=name, type=types.get(code, ""), venue="otc",
+                price=_num(row.get("nav")), price_date=row.get("date"))
     return catalog
 
 

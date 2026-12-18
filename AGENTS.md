@@ -101,5 +101,5 @@ git switch -c issue/02-oracle-persistence
 - #1–#10 已完成并合入 `main`（GitHub 上已关闭）；#10 清理与基线合入于 `cbb6a41`。
 - 2026-12-18：按「**除估值页外旧功能全删重做**」重构；规则见 `docs/strategy-rules.md`，实施规格见 `docs/plan-strategy-spec.md`。
   - 新表 `WATCHLIST` / `PLAN` / `PLAN_FUND` / `STRATEGY_ROUND` / `STRATEGY_LEVEL` / `TRADE_RECORD` 已建成。
-  - 待实施票（GitHub **#11–#19**，`ready-for-agent`）：#11 计划页与定投计划向导（**已完成于分支 `issue/11-plan-page-and-wizard`，待合并**）；#12 初始买满与成交确认记账；
+  - 待实施票（GitHub **#11–#19**，`ready-for-agent`）：#11 计划页与定投计划向导（**已完成于分支 `issue/11-plan-page-and-wizard`，待合并**）；#12 初始买满与成交确认记账（**已完成于分支 `issue/12-initial-buy-and-confirmation`，待合并**）；
     #13 偏股轮次：低估开始与金字塔；#14 计划生命周期；#15 周定投；#16 止盈；#17 手动再平衡；#18 每日检查与推送；#19 估值自选。
