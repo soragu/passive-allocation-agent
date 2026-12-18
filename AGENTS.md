@@ -95,10 +95,9 @@ git switch -c issue/02-oracle-persistence
 
 ## 七、当前进度
 
-- 任务清单在 GitHub Issues #1–#8（本地副本在 `.scratch/passive-allocation/issues/`）；#9（宽基估值页）为本地票，待发布。
-- #1–#8 已完成并合入 `main`。
-- #9（宽基估值与标的列表页）已合入 `main`（`b4e1ff0`）。
-- 2026-12-18：按「**除估值页外旧功能全删重做**」重构（规则见 `docs/strategy-rules.md`，全部评审项已确认）。
-  - #10 清理与基线（进行中）：删旧录入页/目标配置/漂移再平衡/定投/报告/replay/台账；保留估值页、数据源、推送；
-    新表 `WATCHLIST` / `PLAN` / `PLAN_FUND` / `STRATEGY_ROUND` / `STRATEGY_LEVEL` / `TRADE_RECORD`。
-  - 后续：#11 策略引擎、#12 计划页、#13 调度与推送、#14 估值自选。
+- 任务清单在 GitHub Issues **#1–#19**（本地副本在 `.scratch/passive-allocation/issues/`；同步脚本 `.scratch/publish_issues.py`）。
+- #1–#10 已完成并合入 `main`（GitHub 上已关闭）；#10 清理与基线合入于 `cbb6a41`。
+- 2026-12-18：按「**除估值页外旧功能全删重做**」重构；规则见 `docs/strategy-rules.md`，实施规格见 `docs/plan-strategy-spec.md`。
+  - 新表 `WATCHLIST` / `PLAN` / `PLAN_FUND` / `STRATEGY_ROUND` / `STRATEGY_LEVEL` / `TRADE_RECORD` 已建成。
+  - 待实施票（GitHub **#11–#19**，`ready-for-agent`）：#11 计划页与定投计划向导；#12 初始买满与成交确认记账；
+    #13 偏股轮次：低估开始与金字塔；#14 计划生命周期；#15 周定投；#16 止盈；#17 手动再平衡；#18 每日检查与推送；#19 估值自选。
