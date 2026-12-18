@@ -195,6 +195,9 @@ class FakeRepo:
     def plan_fund_symbols(self):
         return {"510300"}
 
+    def latest_plan(self):
+        return None
+
 
 def _fake_view():
     return dict(
@@ -223,6 +226,7 @@ def test_valuation_route():
     assert "510300" in text and "000051" in text
     assert "PE/PB 分化" in text
     assert 'id="veh-q"' in text and 'id="f-place"' in text
+    assert 'href="/"' in text
 
 
 def test_valuation_route_handles_provider_failure():
@@ -238,8 +242,8 @@ def test_valuation_route_handles_provider_failure():
 def test_index_page_links_to_valuation():
     app = create_app(FakeRepo(), valuation_provider=_fake_view)
     r = app.test_client().get("/")
-    assert r.status_code == 302
-    assert "/valuation" in r.headers["Location"]
+    assert r.status_code == 200
+    assert "/valuation" in r.get_data(as_text=True)
 
 
 if __name__ == "__main__":

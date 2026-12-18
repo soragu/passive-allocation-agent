@@ -2,15 +2,16 @@
 
 个人用的被动指数配置工具。**2026-12-18 起按用户策略重构**（除估值页外旧功能全删重做）：
 
-- **计划页**（#10–#13 开发中）：定投计划向导（选基 → 周定投基数 → 开始条件 → 计划总资金 → 确认）、开始/暂停/结束、金字塔定投、目标止盈 / 估值止盈（先到先执行）、周定投、每笔成交确认后自动记账、手动再平衡（按总资产 40/10/50，二次确认）。
+- **计划页**（#11 已实现向导与计划创建；规则 / 成交 / 推送在 #12–#18）：定投计划向导（选基 → 周定投基数 → 开始条件 → 计划总资金 → 确认）、开始/暂停/结束、金字塔定投、目标止盈 / 估值止盈（先到先执行）、周定投、每笔成交确认后自动记账、手动再平衡（按总资产 40/10/50，二次确认）。
 - **宽基估值页**（可用）：21 个宽基指数 + 对应 ETF / 场外被动指数基金；后续支持「自选」`WATCHLIST`（仅参考，不影响计划）。
 
-> 当前状态：旧录入页、目标配置、漂移再平衡、定投计划、报告、replay、台账已清理；策略规则与全部确认项见 [`docs/strategy-rules.md`](docs/strategy-rules.md)。仅供本人参考，不构成投资建议。
+> 当前状态：旧录入页、目标配置、漂移再平衡、定投计划、报告、replay、台账已清理；#11 计划页与定投计划向导已可用；规则 / 成交 / 推送 / 自选在 #12–#19 开发中。策略规则与全部确认项见 [`docs/strategy-rules.md`](docs/strategy-rules.md)。仅供本人参考，不构成投资建议。
 
 ## 当前可用
 
 | 能力 | 说明 |
 |---|---|
+| 计划页（#11） | `GET /`：开始定投计划 + 六步向导（选基分类校验、桶权重默认 40/10/50、月闲置资金 → 周额、开始条件 30%、计划总资金 T、确认页列出每只基金初始买入与周定投金额）；确认后创建 active 计划；T 创建后不可改 |
 | 宽基估值页 | `GET /valuation`：PE/PB 综合分位 → 低估/适中/高估；场内 ETF / 场外被动指数基金；搜索、排序、基础筛选（只读，不参与计划） |
 | 数据源 | 蛋卷 `index_eva`（估值）、新浪 `etf_hq_fund`（ETF 列表/现价）、天天基金 `Fund_JJJZ_Data.aspx` / `fundcode_search.js`（场外净值、类型）、东财 `push2his`（日线） |
 | 推送 | PushPlus 主通道 + 企业微信机器人降级（`notify.py`；计划页触发推送在 #13 接入） |
@@ -24,7 +25,8 @@ src/
   notify.py       双通道推送
   db.py           Oracle 访问层（建表、行情、账户/计划基础方法）
   valuation.py    宽基估值：综合分位判定 / 基金分类 / 名称匹配（纯函数）
-  webapp/         本机 Web（Flask，仅 127.0.0.1）：目前只含宽基估值页
+  fundpool.py     基金池分类 / 选基校验（纯函数）
+  webapp/         本机 Web（Flask，仅 127.0.0.1）：计划页 + 宽基估值页
 config/settings.yaml   目前只保留 valuation 配置（计划/选基在计划页里录入，存 Oracle）
 sql/                   建用户 + 建表脚本
 tests/                 纯函数与路由测试（标准库直接跑，不依赖 pytest）
@@ -48,7 +50,7 @@ docs/                  设计文档 + 规格 + 策略提案
    python src\webapp\app.py --port 5173
    ```
 
-   打开 `http://127.0.0.1:5173/valuation`（`/` 目前重定向到估值页）。
+   打开 `http://127.0.0.1:5173/`（计划页）或 `/valuation`（宽基估值）。
 
 ## 数据表（Oracle · ASHARE）
 
@@ -56,7 +58,7 @@ docs/                  设计文档 + 规格 + 策略提案
 - 新增：`WATCHLIST`、`PLAN`、`PLAN_FUND`、`STRATEGY_ROUND`、`STRATEGY_LEVEL`、`TRADE_RECORD`
 - 旧表（`ETF` / `TARGET_ALLOC` / `DCA_PLAN` / `REBALANCE_LOG` / `RUN` / `PUSH_LOG` / `RUN_SNAPSHOT` / `EXECUTION_LOG`）不再由建表脚本创建，已有库中保留未删。
 
-建表脚本幂等：重复执行时忽略 `ORA-00955`（对象已存在）。
+建表脚本幂等：重复执行时忽略 `ORA-00955`（对象已存在）与补列 `ALTER` 的 `ORA-01430`（列已存在）。
 
 ## 测试
 
@@ -66,11 +68,12 @@ docs/                  设计文档 + 规格 + 策略提案
 Get-ChildItem tests\test_*.py | ForEach-Object { python $_ }
 ```
 
-当前保留宽基估值 / 数据源 / 推送 / db schema 相关测试；策略引擎、计划页的测试随 #11–#14 补充。
+已有数据源 / 推送 / db schema / 宽基估值 / 计划页与选基校验测试；策略引擎、成交、推送等测试随 #12–#18 补充。
 
 ## 文档
 
 - [docs/strategy-rules.md](docs/strategy-rules.md) — 策略规则引擎提案与全部确认项
+- [docs/plan-strategy-spec.md](docs/plan-strategy-spec.md) — 定投计划与策略引擎实施规格
 - [docs/design.md](docs/design.md) — 设计文档
 - [docs/spec.md](docs/spec.md) — 规格与验收
 - [GLOSSARY.md](GLOSSARY.md) — 领域词与架构词

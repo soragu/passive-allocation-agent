@@ -67,12 +67,17 @@ CREATE TABLE PLAN_FUND (
   BUCKET     VARCHAR2(10) NOT NULL,   -- equity / gold / defensive
   CATEGORY   VARCHAR2(16) NOT NULL,   -- equity / gold / dividend / bond
   INDEX_CODE VARCHAR2(16),            -- 偏股基金对应的估值指数；其它桶为空
+  VENUE      VARCHAR2(8) DEFAULT 'etf' NOT NULL,  -- etf / otc（场内按 100 股、场外按金额/份额）
   WEIGHT     NUMBER(8,5) NOT NULL,
   PRICE      NUMBER(18,6),            -- 创建计划时的参考价
   CREATED_AT TIMESTAMP(6) DEFAULT SYSTIMESTAMP NOT NULL,
   CONSTRAINT PLAN_FUND_PK PRIMARY KEY (PLAN_ID, SYMBOL),
-  CONSTRAINT PLAN_FUND_BUCKET CHECK (BUCKET IN ('equity', 'gold', 'defensive'))
+  CONSTRAINT PLAN_FUND_BUCKET CHECK (BUCKET IN ('equity', 'gold', 'defensive')),
+  CONSTRAINT PLAN_FUND_VENUE CHECK (VENUE IN ('etf', 'otc'))
 );
+
+-- 2026-12-18：旧库补 VENUE 列（新库 CREATE 已含该列；ORA-01430 由 ensure_schema 忽略）
+ALTER TABLE PLAN_FUND ADD (VENUE VARCHAR2(8) DEFAULT 'etf' NOT NULL);
 
 -- 策略轮次：每只偏股基金各自独立；从首次建仓到仓位清零
 CREATE TABLE STRATEGY_ROUND (

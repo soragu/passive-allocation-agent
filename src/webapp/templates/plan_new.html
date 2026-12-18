@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>开始定投计划</title>
+  <style>
+    body { font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+           margin: 24px auto; max-width: 880px; padding: 0 16px; color: #1f2328; }
+    nav { font-size: 14px; margin-bottom: 18px; color: #656d76; }
+    nav a { color: #0969da; text-decoration: none; }
+    h1 { font-size: 22px; }
+    h2 { font-size: 17px; margin-top: 0; }
+    h3 { font-size: 14px; margin: 14px 0 6px; }
+    .card { border: 1px solid #d0d7de; border-radius: 8px; padding: 16px 18px;
+            margin: 14px 0; }
+    .note { color: #656d76; font-size: 13px; }
+    .errors { background: #ffebe9; border: 1px solid #ff8182; padding: 8px 12px;
+              border-radius: 6px; }
+    .errors ul { margin: 4px 0; padding-left: 20px; }
+    .row { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; }
+    textarea, input[type="text"] { font-size: 14px; padding: 6px 8px;
+              border: 1px solid #d0d7de; border-radius: 6px; font-family: inherit; }
+    textarea { width: 100%; box-sizing: border-box; }
+    .actions { margin-top: 16px; display: flex; gap: 10px; }
+    button { padding: 8px 16px; border-radius: 6px; border: 1px solid #0969da;
+             background: #0969da; color: #fff; cursor: pointer; font-size: 14px; }
+    button[name="action"][value="back"] { background: #fff; color: #0969da; }
+    table { border-collapse: collapse; width: 100%; font-size: 14px; }
+    th, td { border-bottom: 1px solid #eaeef2; padding: 6px; text-align: left; }
+    th { color: #656d76; font-weight: 600; }
+    .code { color: #656d76; font-size: 12px; margin-left: 4px; }
+  </style>
+</head>
+<body>
+<nav><a href="/">定投计划</a> · <a href="/valuation">宽基估值</a></nav>
+<h1>开始定投计划</h1>
+
+{% if errors %}
+<div class="errors"><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+{% endif %}
+
+{% if step == 1 %}
+<section class="card">
+  <h2>第 1 步 · 开始</h2>
+  <p>向导依次设置：选基 → 周定投基数（月闲置资金）→ 开始条件 → 计划总资金 → 确认计划。</p>
+  <p class="note">不预置计划总资金、自选或默认选基；计划总资金创建后不可修改。</p>
+  <form method="post" action="/plan/new">
+    <input type="hidden" name="step" value="1">
+    <input type="hidden" name="state" value="{{ state_json }}">
+    <div class="actions">
+      <button type="submit" name="action" value="next">开始定投计划</button>
+    </div>
+  </form>
+</section>
+
+{% elif step == 2 %}
+<section class="card">
+  <h2>第 2 步 · 选基与周定投基数</h2>
+  <p class="note">桶权重默认 40 / 10 / 50（合计必须 100%）；桶内等权。基金代码一行一个或逗号分隔。</p>
+  <form method="post" action="/plan/new">
+    <input type="hidden" name="step" value="2">
+    <input type="hidden" name="state" value="{{ state_json }}">
+    <h3>桶权重（%）</h3>
+    <div class="row">
+      <label>{{ bucket_labels.equity }} <input type="text" name="w_equity" value="{{ weights_form.equity }}" size="6"> %</label>
+      <label>{{ bucket_labels.gold }} <input type="text" name="w_gold" value="{{ weights_form.gold }}" size="6"> %</label>
+      <label>{{ bucket_labels.defensive }} <input type="text" name="w_defensive" value="{{ weights_form.defensive }}" size="6"> %</label>
+    </div>
+    <h3>偏股指数基金（可多只）</h3>
+    <textarea name="codes_equity" rows="3" placeholder="如 510300">{{ codes_text.equity }}</textarea>
+    <h3>黄金 ETF</h3>
+    <textarea name="codes_gold" rows="2" placeholder="如 518880">{{ codes_text.gold }}</textarea>
+    <h3>债券或红利</h3>
+    <textarea name="codes_defensive" rows="2" placeholder="如 510880 或 511010">{{ codes_text.defensive }}</textarea>
+    <h3>周定投基数</h3>
+    <label>月闲置资金（元/月） <input type="text" name="monthly" value="{{ monthly }}" placeholder="如 2000"></label>
+    <p class="note">周额 = 月闲置资金 ÷ 4，再等分给 N 只偏股基金；周定投不计入 10 份。</p>
+    <div class="actions">
+      <button type="submit" name="action" value="back">上一步</button>
+      <button type="submit" name="action" value="next">下一步</button>
+    </div>
+  </form>
+</section>
+
+{% elif step == 3 %}
+<section class="card">
+  <h2>第 3 步 · 开始条件</h2>
+  <p>开始条件固定为：<strong>综合分位 ≤ {{ "%.0f"|format(start_pct * 100) }}%（低估）</strong>。</p>
+  <p>每只偏股基金在<strong>各自</strong>对应指数的综合分位 ≤ 该阈值时，才各自开始自己的轮次。
+     黄金、债券/红利不参与低估条件，计划开始即买满。</p>
+  <form method="post" action="/plan/new">
+    <input type="hidden" name="step" value="3">
+    <input type="hidden" name="state" value="{{ state_json }}">
+    <div class="actions">
+      <button type="submit" name="action" value="back">上一步</button>
+      <button type="submit" name="action" value="next">下一步</button>
+    </div>
+  </form>
+</section>
+
+{% elif step == 4 %}
+<section class="card">
+  <h2>第 4 步 · 计划总资金</h2>
+  <p class="note">T 创建后不可改；每份 = T × 40% ÷ 偏股只数 ÷ 10；黄金 10%、债券/红利 50% 按目标金额在计划开始买满。</p>
+  <form method="post" action="/plan/new">
+    <input type="hidden" name="step" value="4">
+    <input type="hidden" name="state" value="{{ state_json }}">
+    <p><label>计划总资金 T（元） <input type="text" name="total" value="{{ total }}" placeholder="如 100000"></label></p>
+    <div class="actions">
+      <button type="submit" name="action" value="back">上一步</button>
+      <button type="submit" name="action" value="next">下一步</button>
+    </div>
+  </form>
+</section>
+
+{% elif step == 5 %}
+<section class="card">
+  <h2>第 5 步 · 确认计划</h2>
+  {% if rows and spec.total is defined %}
+    <p>计划总资金 <strong>{{ "%.2f"|format(spec.total) }}</strong> 元；
+       月闲置资金 {{ "%.2f"|format(spec.monthly) }} 元
+       （周额 {{ "%.2f"|format(spec.monthly / 4) }} 元）。</p>
+    <table>
+      <thead>
+        <tr><th>桶</th><th>基金</th><th>类别</th><th>权重</th>
+            <th>初始买入（元）</th><th>定投周期</th><th>周金额（元）</th></tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td>{{ r.bucket_label }}</td>
+          <td>{{ r.name }}<span class="code">{{ r.symbol }}</span></td>
+          <td>{{ r.category_label }}</td>
+          <td>{{ "%.2f"|format(r.weight * 100) }}%</td>
+          <td>{{ "%.2f"|format(r.initial) }}</td>
+          <td>{% if r.bucket == 'equity' %}每周{% else %}—{% endif %}</td>
+          <td>{% if r.weekly is not none %}{{ "%.2f"|format(r.weekly) }}{% else %}—{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p>初始买入合计：<strong>{{ "%.2f"|format(initial_total) }}</strong> 元；
+       剩余现金（留待金字塔）：<strong>{{ "%.2f"|format(leftover) }}</strong> 元。</p>
+    <p class="note">确认后：创建进行中的计划，计划总资金 T 计入账户现金，已有持仓不变；T 之后不可改。</p>
+    <form method="post" action="/plan/new">
+      <input type="hidden" name="step" value="5">
+      <input type="hidden" name="state" value="{{ state_json }}">
+      <div class="actions">
+        <button type="submit" name="action" value="back">上一步</button>
+        <button type="submit" name="action" value="confirm">确认计划</button>
+      </div>
+    </form>
+  {% else %}
+    <p>无法生成汇总，请返回上一步检查。</p>
+    <form method="post" action="/plan/new">
+      <input type="hidden" name="step" value="5">
+      <input type="hidden" name="state" value="{{ state_json }}">
+      <div class="actions">
+        <button type="submit" name="action" value="back">上一步</button>
+      </div>
+    </form>
+  {% endif %}
+</section>
+{% endif %}
+
+</body>
+</html>

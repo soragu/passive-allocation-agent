@@ -1,7 +1,9 @@
 """本机 Web 入口（Flask，仅监听 127.0.0.1）。
 
-2026-12-18：旧录入页 / 目标配置 / 定投表单已随「除估值页外全删重做」清理；
-本文件目前只保留「宽基估值」页。计划页在后续 issue 中新增。
+页面：
+- `/` 计划页（无计划 → 开始定投计划入口；有计划 → 计划状态与选基）
+- `/plan/new` 六步向导（本 issue 只做到创建计划；成交确认在 #12 起）
+- `/valuation` 宽基估值页
 
 用法：
     python src/webapp/app.py --port 5173
@@ -9,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -16,11 +19,15 @@ SRC = Path(__file__).resolve().parents[1]
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from flask import Flask, redirect, render_template, url_for  # noqa: E402
+from flask import Flask, redirect, render_template, request  # noqa: E402
 import yaml  # noqa: E402
 
 from datasource import (DanjuanValuationSource, EastmoneyFundSource,  # noqa: E402
                         SinaUniverseSource)
+from fundpool import (BUCKETS, BUCKET_LABELS, CATEGORY_LABELS,  # noqa: E402
+                      DEFAULT_WEIGHTS_PCT, build_catalog, parse_codes,
+                      parse_positive, parse_weights_pct, plan_summary,
+                      validate_selection)
 from valuation import build_view  # noqa: E402
 
 ROOT = SRC.parent
@@ -88,16 +95,196 @@ def _make_valuation_provider(repo, cfg: dict):
     return provider
 
 
-def create_app(repo, valuation_provider=None) -> Flask:
+def _make_catalog_provider(cfg: dict):
+    """基金池目录（场内 ETF + 场外基金 + 基金类型）：选基校验用。"""
+    ttl = float(((cfg or {}).get("valuation") or {}).get("cache_ttl_hours") or 6) * 3600
+
+    def provider() -> dict:
+        etf_rows = SinaUniverseSource(
+            cache_dir=ROOT / "cache" / "universe").etfs().to_dict("records")
+        fs = EastmoneyFundSource(cache_dir=ROOT / "cache" / "valuation",
+                                 ttl_seconds=ttl)
+        return build_catalog(etf_rows, fs.nav(), fs.types())
+
+    return provider
+
+
+# ---------------------------------------------------------------- wizard helpers
+def _parse_state(raw) -> dict:
+    try:
+        obj = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return obj if isinstance(obj, dict) else {}
+
+
+def _label_rows(rows: list[dict]) -> list[dict]:
+    for r in rows:
+        r["bucket_label"] = BUCKET_LABELS.get(r.get("bucket"), r.get("bucket"))
+        r["category_label"] = CATEGORY_LABELS.get(r.get("category"), r.get("category"))
+    return rows
+
+
+def _build_spec(state: dict, catalog, indices_cfg):
+    """校验「选基 + 桶权重 + 月闲置资金」；返回 (spec, errors)。"""
+    funds, errors = validate_selection(
+        state.get("codes") or {}, catalog, indices_cfg)
+    weights, werrs = parse_weights_pct(state.get("weights") or {})
+    errors += werrs
+    monthly, merr = parse_positive(state.get("monthly"), "月闲置资金")
+    if merr:
+        errors.append(merr)
+    if errors:
+        return None, errors
+    return {"funds": funds, "weights": weights, "monthly": monthly}, []
+
+
+def _render_wizard(step: int, state: dict, errors: list[str], *,
+                   start_pct: float, rows=None, spec=None,
+                   initial_total=None, leftover=None):
+    codes = state.get("codes") or {}
+    weights = state.get("weights") or {}
+    return render_template(
+        "plan_new.html",
+        step=step,
+        state_json=json.dumps(state, ensure_ascii=False),
+        errors=errors,
+        codes_text={b: "\n".join(codes.get(b) or []) for b in BUCKETS},
+        weights_form={b: weights.get(b, DEFAULT_WEIGHTS_PCT[b]) for b in BUCKETS},
+        monthly=state.get("monthly") or "",
+        total=state.get("total") or "",
+        rows=_label_rows(rows or []),
+        spec=spec or {},
+        initial_total=initial_total,
+        leftover=leftover,
+        start_pct=start_pct,
+        bucket_labels=BUCKET_LABELS,
+        category_labels=CATEGORY_LABELS,
+    )
+
+
+def create_app(repo, valuation_provider=None, catalog_provider=None) -> Flask:
     app = Flask(__name__)
+    cfg = _load_settings()
+    vcfg = (cfg or {}).get("valuation") or {}
+    indices_cfg = vcfg.get("indices") or []
+    thresholds = vcfg.get("thresholds") or {}
+    start_pct = float(thresholds.get("low", 0.30))
+    high_pct = float(thresholds.get("high", 0.70))
+
     if valuation_provider is None:
-        valuation_provider = _make_valuation_provider(repo, _load_settings())
+        valuation_provider = _make_valuation_provider(repo, cfg)
+    if catalog_provider is None:
+        catalog_provider = _make_catalog_provider(cfg)
 
+    def catalog_and_error():
+        try:
+            return catalog_provider(), None
+        except Exception as e:  # noqa: BLE001
+            return None, f"基金池数据不可用：{type(e).__name__}: {e}"
+
+    def render_wizard(step, state, errors, **kw):
+        return _render_wizard(step, state, errors, start_pct=start_pct, **kw)
+
+    # ------------------------------------------------------------ plan page
     @app.get("/")
-    def index():
-        # 计划页尚未建成；先落到估值页
-        return redirect(url_for("valuation"))
+    def plan_page():
+        plan = repo.latest_plan()
+        rows: list[dict] = []
+        if plan is not None:
+            funds = repo.plan_funds(plan["plan_id"])
+            weights = {"equity": float(plan["equity_weight"]),
+                       "gold": float(plan["gold_weight"]),
+                       "defensive": float(plan["defensive_weight"])}
+            rows = _label_rows(plan_summary(
+                funds, weights, float(plan["total_capital"]),
+                float(plan["monthly_amount"])))
+        return render_template(
+            "plan.html", plan=plan, rows=rows,
+            created=request.args.get("created") == "1",
+            status_labels={"active": "进行中", "paused": "已暂停", "ended": "已结束"})
 
+    # ------------------------------------------------------------ wizard
+    @app.get("/plan/new")
+    def plan_new():
+        if repo.latest_plan() is not None:
+            return redirect("/")
+        return render_wizard(1, {}, [])
+
+    @app.post("/plan/new")
+    def plan_new_post():
+        if repo.latest_plan() is not None:
+            return redirect("/")
+        form = request.form
+        try:
+            step = int(form.get("step") or "1")
+        except ValueError:
+            return redirect("/plan/new")
+        action = (form.get("action") or "next").strip()
+        state = _parse_state(form.get("state"))
+
+        if action == "back":
+            return render_wizard(max(1, step - 1), state, [])
+
+        if step == 1:
+            return render_wizard(2, state, [])
+
+        if step == 2:
+            state = {
+                "codes": {b: parse_codes(form.get(f"codes_{b}", "")) for b in BUCKETS},
+                "monthly": (form.get("monthly") or "").strip(),
+                "weights": {b: (form.get(f"w_{b}") or "").strip() for b in BUCKETS},
+            }
+            catalog, cerr = catalog_and_error()
+            if cerr:
+                return render_wizard(2, state, [cerr])
+            _spec, errors = _build_spec(state, catalog, indices_cfg)
+            if errors:
+                return render_wizard(2, state, errors)
+            return render_wizard(3, state, [])
+
+        if step == 3:
+            return render_wizard(4, state, [])
+
+        if step == 4:
+            state = dict(state)
+            state["total"] = (form.get("total") or "").strip()
+            catalog, cerr = catalog_and_error()
+            if cerr:
+                return render_wizard(4, state, [cerr])
+            spec, errors = _build_spec(state, catalog, indices_cfg)
+            if not errors:
+                total, terr = parse_positive(state["total"], "计划总资金")
+                if terr:
+                    errors.append(terr)
+            if errors:
+                return render_wizard(4, state, errors)
+            rows = _label_rows(plan_summary(
+                spec["funds"], spec["weights"], total, spec["monthly"]))
+            initial_total = sum(r["initial"] for r in rows)
+            return render_wizard(
+                5, state, [], rows=rows, spec={**spec, "total": total},
+                initial_total=initial_total, leftover=total - initial_total)
+
+        if step == 5 and action == "confirm":
+            catalog, cerr = catalog_and_error()
+            if cerr:
+                return render_wizard(5, state, [cerr])
+            spec, errors = _build_spec(state, catalog, indices_cfg)
+            total, terr = parse_positive(state.get("total"), "计划总资金")
+            if terr:
+                errors.append(terr)
+            if errors:
+                return render_wizard(5, state, errors)
+            repo.create_plan(
+                total_capital=total, monthly_amount=spec["monthly"],
+                start_pct=start_pct, high_pct=high_pct,
+                weights=spec["weights"], funds=spec["funds"])
+            return redirect("/?created=1")
+
+        return redirect("/plan/new")
+
+    # ------------------------------------------------------------ valuation
     @app.get("/valuation")
     def valuation():
         try:
@@ -121,6 +308,7 @@ def main(argv: list[str] | None = None) -> int:
     repo = Repo(conn)
     repo.ensure_schema()
     app = create_app(repo)
+    print(f"plan page:        http://{HOST}:{args.port}/")
     print(f"valuation page:   http://{HOST}:{args.port}/valuation")
     app.run(host=HOST, port=args.port)
     return 0

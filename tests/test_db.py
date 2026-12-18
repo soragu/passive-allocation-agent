@@ -31,6 +31,12 @@ def test_schema_creates_new_tables():
         repo = Repo(conn)
         repo.ensure_schema()
         assert NEW_TABLES.issubset(set(repo.tables()))
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT COLUMN_NAME FROM USER_TAB_COLUMNS "
+                "WHERE TABLE_NAME = 'PLAN_FUND'")
+            cols = {r[0] for r in cur}
+        assert "VENUE" in cols
     finally:
         conn.close()
 

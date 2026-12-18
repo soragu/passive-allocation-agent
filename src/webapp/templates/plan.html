@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>定投计划</title>
+  <style>
+    body { font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+           margin: 24px auto; max-width: 880px; padding: 0 16px; color: #1f2328; }
+    nav { font-size: 14px; margin-bottom: 18px; color: #656d76; }
+    nav a { color: #0969da; text-decoration: none; }
+    h1 { font-size: 22px; }
+    h2 { font-size: 17px; margin-top: 0; }
+    .card { border: 1px solid #d0d7de; border-radius: 8px; padding: 16px 18px;
+            margin: 14px 0; }
+    .note { color: #656d76; font-size: 13px; }
+    .ok { background: #dafbe1; border: 1px solid #4ac26b; padding: 8px 12px;
+          border-radius: 6px; }
+    .btn { display: inline-block; background: #0969da; color: #fff;
+           padding: 8px 16px; border-radius: 6px; text-decoration: none; }
+    table { border-collapse: collapse; width: 100%; font-size: 14px; }
+    th, td { border-bottom: 1px solid #eaeef2; padding: 7px 6px; text-align: left; }
+    th { color: #656d76; font-weight: 600; }
+    .code { color: #656d76; font-size: 12px; margin-left: 4px; }
+  </style>
+</head>
+<body>
+<nav><strong>定投计划</strong> · <a href="/valuation">宽基估值</a></nav>
+<h1>定投计划</h1>
+
+{% if created %}<p class="ok">计划已创建。</p>{% endif %}
+
+{% if plan is none %}
+  <section class="card">
+    <h2>尚未开始定投计划</h2>
+    <p>当前没有进行中的计划。点击开始，按向导选择基金、设置月闲置资金、开始条件和计划总资金。</p>
+    <p class="note">不预置计划总资金与自选；计划总资金创建后不可修改。</p>
+    <p><a class="btn" href="/plan/new">开始定投计划</a></p>
+  </section>
+{% else %}
+  <section class="card">
+    <h2>计划状态：{{ status_labels.get(plan.status, plan.status) }}</h2>
+    <p>计划总资金：<strong>¥{{ "%.2f"|format(plan.total_capital) }}</strong>
+       · 月闲置资金：¥{{ "%.2f"|format(plan.monthly_amount) }}
+       · 周额：¥{{ "%.2f"|format(plan.monthly_amount / 4) }}</p>
+    <p>桶权重：{{ "%.0f"|format(plan.equity_weight * 100) }}% 偏股指数基金
+       / {{ "%.0f"|format(plan.gold_weight * 100) }}% 黄金 ETF
+       / {{ "%.0f"|format(plan.defensive_weight * 100) }}% 债券或红利</p>
+    <p>开始条件：每只偏股基金对应指数的综合分位 ≤
+       {{ "%.0f"|format(plan.start_pct * 100) }}%（低估）时各自开始。</p>
+    <p class="note">计划总资金创建后不可修改。</p>
+  </section>
+
+  <section class="card">
+    <h2>选基与初始买入</h2>
+    <table>
+      <thead>
+        <tr><th>桶</th><th>基金</th><th>类别</th><th>权重</th>
+            <th>初始买入（元）</th><th>周定投（元/周）</th></tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td>{{ r.bucket_label }}</td>
+          <td>{{ r.name }}<span class="code">{{ r.symbol }}</span></td>
+          <td>{{ r.category_label }}</td>
+          <td>{{ "%.2f"|format(r.weight * 100) }}%</td>
+          <td>{{ "%.2f"|format(r.initial) }}</td>
+          <td>{% if r.weekly is not none %}{{ "%.2f"|format(r.weekly) }}{% else %}—{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="note">初始买入：偏股每只买第 1 份（目标金额的 1/10）；黄金、债券/红利按各自目标金额买满。</p>
+  </section>
+{% endif %}
+</body>
+</html>

@@ -58,7 +58,7 @@ class Repo:
 
     # ---------------------------------------------------------------- schema
     def ensure_schema(self) -> int:
-        """逐条执行 schema 语句；ORA-00955（对象已存在）视为成功，保证可重跑。"""
+        """逐条执行 schema 语句；ORA-00955（对象已存在）/ ORA-01430（列已存在）视为成功。"""
         stmts = split_statements(SCHEMA_SQL.read_text(encoding="utf-8"))
         executed = 0
         with self.conn.cursor() as cur:
@@ -68,7 +68,7 @@ class Repo:
                     executed += 1
                 except oracledb.DatabaseError as e:
                     code = e.args[0].code if e.args else None
-                    if code == 955:          # ORA-00955: name is already used
+                    if code in (955, 1430):  # ORA-00955 对象已存在 / ORA-01430 列已存在
                         continue
                     raise
         self.conn.commit()
@@ -114,6 +114,90 @@ class Repo:
         with self.conn.cursor() as cur:
             cur.execute("SELECT DISTINCT SYMBOL FROM PLAN_FUND")
             return {str(r[0]) for r in cur}
+
+    # ---------------------------------------------------------------- plan
+    def latest_plan(self):
+        """最近的一条计划（含已结束）；没有则返回 None。"""
+        with self.conn.cursor() as cur:
+            cur.execute("""
+                SELECT PLAN_ID, STATUS, TOTAL_CAPITAL, MONTHLY_AMOUNT,
+                       START_PCT, HIGH_PCT,
+                       EQUITY_WEIGHT, GOLD_WEIGHT, DEFENSIVE_WEIGHT, STARTED_AT
+                  FROM PLAN
+                 ORDER BY PLAN_ID DESC
+                 FETCH FIRST 1 ROWS ONLY
+            """)
+            row = cur.fetchone()
+            if row is None:
+                return None
+            cols = [d[0].lower() for d in cur.description]
+            return dict(zip(cols, row))
+
+    def plan_funds(self, plan_id: int) -> list[dict]:
+        with self.conn.cursor() as cur:
+            cur.execute("""
+                SELECT SYMBOL, NAME, BUCKET, CATEGORY, INDEX_CODE, WEIGHT, VENUE
+                  FROM PLAN_FUND
+                 WHERE PLAN_ID = :plan_id
+                 ORDER BY CASE BUCKET WHEN 'equity' THEN 1 WHEN 'gold' THEN 2 ELSE 3 END,
+                          SYMBOL
+            """, dict(plan_id=int(plan_id)))
+            cols = [d[0].lower() for d in cur.description]
+            return [dict(zip(cols, r)) for r in cur]
+
+    def create_plan(self, *, total_capital, monthly_amount, start_pct, high_pct,
+                    weights, funds) -> int:
+        """创建 active 计划 + 选基，并把 T 计入账户现金；返回 plan_id（事务）。"""
+        buckets = ("equity", "gold", "defensive")
+        counts = {b: sum(1 for f in funds if f["bucket"] == b) for b in buckets}
+        rows = []
+        for f in funds:
+            n = counts.get(f["bucket"]) or 1
+            rows.append(dict(
+                symbol=f["symbol"], name=f["name"], bucket=f["bucket"],
+                category=f["category"], index_code=f.get("index_code"),
+                weight=float(weights[f["bucket"]]) / n,
+                venue=f.get("venue") or "etf"))
+        try:
+            with self.conn.cursor() as cur:
+                pid = cur.var(int)
+                cur.execute("""
+                    INSERT INTO PLAN (STATUS, TOTAL_CAPITAL, MONTHLY_AMOUNT,
+                                      START_PCT, HIGH_PCT,
+                                      EQUITY_WEIGHT, GOLD_WEIGHT, DEFENSIVE_WEIGHT,
+                                      STARTED_AT)
+                    VALUES ('active', :total, :monthly, :start_pct, :high_pct,
+                            :equity, :gold, :defensive, SYSTIMESTAMP)
+                    RETURNING PLAN_ID INTO :pid
+                """, dict(total=float(total_capital),
+                          monthly=float(monthly_amount),
+                          start_pct=float(start_pct), high_pct=float(high_pct),
+                          equity=float(weights["equity"]),
+                          gold=float(weights["gold"]),
+                          defensive=float(weights["defensive"]), pid=pid))
+                plan_id = int(pid.getvalue()[0])
+                for r in rows:
+                    r["plan_id"] = plan_id
+                cur.executemany("""
+                    INSERT INTO PLAN_FUND (PLAN_ID, SYMBOL, NAME, BUCKET, CATEGORY,
+                                           INDEX_CODE, WEIGHT, VENUE)
+                    VALUES (:plan_id, :symbol, :name, :bucket, :category,
+                            :index_code, :weight, :venue)
+                """, rows)
+                cur.execute("""
+                    MERGE INTO ACCOUNT t
+                    USING (SELECT 1 AS ID FROM dual) s ON (t.ID = s.ID)
+                    WHEN MATCHED THEN
+                        UPDATE SET t.CASH_BALANCE = t.CASH_BALANCE + :add_upd,
+                                   t.UPDATED_AT = SYSTIMESTAMP
+                    WHEN NOT MATCHED THEN
+                        INSERT (ID, CASH_BALANCE) VALUES (1, :add_ins)
+                """, dict(add_upd=float(total_capital), add_ins=float(total_capital)))
+            self.conn.commit()
+            return plan_id
+        except Exception:
+            self.conn.rollback()
+            raise
 
 
 def main(argv: list[str] | None = None) -> int:
