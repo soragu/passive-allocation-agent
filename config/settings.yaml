@@ -34,6 +34,8 @@ valuation:
     # ---- 红利 ----
     - {code: "SH000922", name: "中证红利", group: "红利", include: ["中证红利", "红利ETF"], exclude: ["红利ETF华泰柏瑞", "低波", "成长", "300红利", "深证红利", "上证红利", "标普", "港股", "恒生", "国企", "央企", "质量", "价值", "潜力", "100", "50"]}
     - {code: "SH000015", name: "上证红利", group: "红利", include: ["上证红利"], exclude: ["低波"], extra_codes: ["510880"]}
+    - {code: "SH000825", name: "央企红利", group: "红利", include: ["央企红利"], exclude: ["港股", "恒生", "低波"]}
+    - {code: "SH000821", name: "沪深300红利", group: "红利", include: ["沪深300红利"], exclude: ["低波"]}
     - {code: "CSIH30269", name: "红利低波", group: "红利", include: ["红利低波"], exclude: ["100", "50", "沪深300", "300红利", "港股", "恒生"]}
     - {code: "CSI930740", name: "300红利LV", group: "红利", include: ["300红利低波", "沪深300红利低波动", "300红利LV"], exclude: ["100", "50"]}
     - {code: "SZ399324", name: "深证红利", group: "红利", include: ["深证红利"]}

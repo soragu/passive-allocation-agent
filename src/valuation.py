@@ -184,7 +184,10 @@ def build_view(*, indices_cfg, valuation_rows, etf_rows, fund_rows, fund_types,
         pb = _float(val.get("pb"))
         pe_pct = _float(val.get("pe_pct"))
         pb_pct = _float(val.get("pb_pct"))
-        c = classify(pe_pct, pb_pct, low, high)
+        if val:
+            c = classify(pe_pct, pb_pct, low, high)
+        else:
+            c = dict(label="暂无估值", score=None, flags=["暂无估值"])
         idx = dict(
             code=cfg["code"], name=cfg.get("name") or val.get("name") or cfg["code"],
             group=cfg.get("group") or "其他", order=order,

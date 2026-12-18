@@ -174,7 +174,7 @@ def test_build_view():
     assert hk["funds"][0]["category"] == "海外股票型"
 
     hl = by["SH000015"]
-    assert hl["label"] == "数据不足" and hl["has_valuation"] is False
+    assert hl["label"] == "暂无估值" and hl["has_valuation"] is False
     assert [e["code"] for e in hl["etfs"]] == ["510880"]
 
     all_codes = {f["code"] for g in view["groups"] for i in g["indices"]
@@ -197,6 +197,9 @@ class FakeRepo:
 
     def latest_plan(self):
         return None
+
+    def watchlist(self):
+        return []
 
 
 def _fake_view():
