@@ -157,6 +157,12 @@ class FakeRepo:
     def trades(self, plan_id):
         return []
 
+    def active_rounds(self, plan_id):
+        return []
+
+    def round_levels(self, plan_id):
+        return []
+
     def create_plan(self, **kw):
         self.created = kw
         self.plan = dict(
