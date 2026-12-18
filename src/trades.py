@@ -31,6 +31,25 @@ def suggest_buy_shares(amount, price, venue):
     return shares if shares > 0 else None
 
 
+def suggest_sell_shares(original_shares, ratio, held, venue):
+    """按原始仓位比例算卖出份额；场内向下取整到 100 股、场外 2 位小数，且不超过持仓。"""
+    try:
+        original_shares = float(original_shares)
+        ratio = float(ratio)
+        held = float(held or 0)
+    except (TypeError, ValueError):
+        return None
+    if original_shares <= 0 or ratio <= 0 or held <= 0:
+        return None
+    want = original_shares * ratio
+    if venue == "etf":
+        shares = float(int(math.floor(want / 100.0)) * 100)
+    else:
+        shares = round(want + 1e-12, 2)
+    shares = min(shares, held)
+    return shares if shares > 0 else None
+
+
 def confirm_effect(action: str, shares: float, price: float, cash: float, held: float):
     """校验一笔成交并返回 (error, new_cash, new_held)。"""
     try:

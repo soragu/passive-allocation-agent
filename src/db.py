@@ -111,6 +111,11 @@ class Repo:
             cur.execute("SELECT SYMBOL FROM HOLDINGS")
             return {str(r[0]) for r in cur}
 
+    def holdings_map(self) -> dict[str, float]:
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT SYMBOL, SHARES FROM HOLDINGS")
+            return {str(r[0]): float(r[1]) for r in cur}
+
     def plan_fund_symbols(self) -> set[str]:
         """所有计划里选中的标的（用于估值页的「我的配置」标记）。"""
         with self.conn.cursor() as cur:
@@ -237,7 +242,7 @@ class Repo:
         try:
             with self.conn.cursor() as cur:
                 cur.execute("""
-                    SELECT ID, SYMBOL, ACTION, STATUS, PLAN_ID, BUCKET, KIND
+                    SELECT ID, SYMBOL, ACTION, STATUS, PLAN_ID, BUCKET, KIND, ROUND_ID
                       FROM TRADE_RECORD
                      WHERE ID = :id
                        FOR UPDATE
@@ -251,6 +256,7 @@ class Repo:
                 plan_id = int(row[4])
                 bucket = row[5]
                 kind = row[6]
+                trade_round_id = row[7]
                 cur.execute("SELECT CASH_BALANCE FROM ACCOUNT WHERE ID = 1")
                 crow = cur.fetchone()
                 cash = float(crow[0]) if crow else 0.0
@@ -301,13 +307,33 @@ class Repo:
                     """, dict(p=plan_id, s=symbol))
                     if int(cur.fetchone()[0]) > 0:
                         raise TradeError("该基金已有进行中的轮次，不能重复建仓")
+                    rid = cur.var(int)
                     cur.execute("""
                         INSERT INTO STRATEGY_ROUND
                             (PLAN_ID, SYMBOL, STARTED_ON, BASE_PRICE, NEXT_DCA_ON, STATUS)
                         VALUES (:plan_id, :symbol, TRUNC(SYSDATE), :price,
                                 TRUNC(SYSDATE) + 7, 'active')
+                        RETURNING ROUND_ID INTO :rid
                     """, dict(plan_id=plan_id, symbol=symbol,
-                              price=float(exec_price)))
+                              price=float(exec_price), rid=rid))
+                    round_id = int(rid.getvalue()[0])
+                    cur.execute("""
+                        UPDATE TRADE_RECORD SET ROUND_ID = :round_id WHERE ID = :id
+                    """, dict(round_id=round_id, id=int(trade_id)))
+                if action == "sell" and trade_round_id is not None:
+                    cur.execute("""
+                        SELECT SUM(CASE WHEN ACTION = 'buy' THEN EXEC_SHARES
+                                        ELSE -EXEC_SHARES END)
+                          FROM TRADE_RECORD
+                         WHERE ROUND_ID = :r AND STATUS = 'confirmed'
+                    """, dict(r=int(trade_round_id)))
+                    remaining = cur.fetchone()[0] or 0
+                    if float(remaining) <= 1e-9:
+                        cur.execute("""
+                            UPDATE STRATEGY_ROUND
+                               SET STATUS = 'closed', ENDED_ON = TRUNC(SYSDATE)
+                             WHERE ROUND_ID = :r
+                        """, dict(r=int(trade_round_id)))
             self.conn.commit()
         except Exception:
             self.conn.rollback()
