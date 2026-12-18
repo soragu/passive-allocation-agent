@@ -253,6 +253,62 @@ def create_app(repo, valuation_provider=None, catalog_provider=None,
         p = repo.latest_plan()
         return p if p is not None and p.get("status") in ("active", "paused") else None
 
+    def rebalance_preview(plan, funds):
+        """按计划内资产（现金 + 计划基金持仓）计算 40/10/50 的再平衡建议。"""
+        catalog, cerr = catalog_and_error()
+        if cerr:
+            return None, [cerr]
+        errors: list[str] = []
+        prices: dict[str, float] = {}
+        for f in funds:
+            info = catalog.get(f["symbol"])
+            p = getattr(info, "price", None)
+            if p is None or float(p) <= 0:
+                errors.append(f"{f['symbol']}（{f.get('name', '')}）缺少最新价格，无法再平衡")
+            else:
+                prices[f["symbol"]] = float(p)
+        if errors:
+            return None, errors
+        holdings = repo.holdings_map()
+        cash = repo.account_cash()
+        total = cash + sum(float(holdings.get(f["symbol"], 0) or 0) * prices[f["symbol"]]
+                           for f in funds)
+        weights = {"equity": float(plan["equity_weight"]),
+                   "gold": float(plan["gold_weight"]),
+                   "defensive": float(plan["defensive_weight"])}
+        buckets = ("equity", "gold", "defensive")
+        counts = {b: sum(1 for f in funds if f.get("bucket") == b) for b in buckets}
+        rows, trades = [], []
+        for f in funds:
+            b = f.get("bucket")
+            n = counts.get(b) or 1
+            price = prices[f["symbol"]]
+            target_amount = weights[b] * total / n
+            venue = f.get("venue") or "etf"
+            if venue == "etf":
+                target_shares = float(int(target_amount / price / 100.0) * 100)
+            else:
+                target_shares = round(target_amount / price + 1e-12, 2)
+            cur_shares = float(holdings.get(f["symbol"], 0) or 0)
+            delta = target_shares - cur_shares
+            rows.append(dict(
+                symbol=f["symbol"], name=f.get("name", ""), bucket=b,
+                bucket_label=BUCKET_LABELS.get(b, b),
+                current_shares=cur_shares, target_shares=target_shares,
+                delta_shares=delta, delta_amount=delta * price, price=price))
+            if abs(delta) > 1e-9:
+                trades.append(dict(
+                    symbol=f["symbol"], bucket=b,
+                    action="buy" if delta > 0 else "sell", kind="rebalance",
+                    shares=abs(delta), price=price))
+        cash_after = cash - sum(
+            t["shares"] * t["price"] * (1 if t["action"] == "buy" else -1)
+            for t in trades)
+        if cash_after < -0.01:
+            errors.append(f"现金不足：再平衡后现金将为 {cash_after:.2f}，未生成建议")
+        return dict(total=total, cash=cash, rows=rows, trades=trades,
+                    cash_after=cash_after), errors
+
     def render_wizard(step, state, errors, **kw):
         return _render_wizard(step, state, errors, start_pct=start_pct, **kw)
 
@@ -475,6 +531,35 @@ def create_app(repo, valuation_provider=None, catalog_provider=None,
         if plan is not None and plan.get("status") in ("active", "paused"):
             repo.set_plan_status(plan["plan_id"], "ended")
         return redirect("/")
+
+    # ------------------------------------------------------------ rebalance
+    @app.get("/plan/rebalance")
+    def plan_rebalance():
+        plan = repo.latest_plan()
+        if plan is None:
+            return redirect("/")
+        if plan.get("status") != "active":
+            return render_plan(notices=["只有进行中的计划可以手动再平衡"])
+        funds = repo.plan_funds(plan["plan_id"])
+        preview, errors = rebalance_preview(plan, funds)
+        return render_template("rebalance.html", plan=plan,
+                               preview=preview or {}, errors=errors)
+
+    @app.post("/plan/rebalance/confirm")
+    def plan_rebalance_confirm():
+        plan = repo.latest_plan()
+        if plan is None:
+            return redirect("/")
+        if plan.get("status") != "active":
+            return render_plan(notices=["只有进行中的计划可以手动再平衡"])
+        funds = repo.plan_funds(plan["plan_id"])
+        preview, errors = rebalance_preview(plan, funds)
+        if errors:
+            return render_template("rebalance.html", plan=plan,
+                                   preview=preview or {}, errors=errors)
+        repo.add_suggestions(plan["plan_id"], preview["trades"], None, None,
+                             close_rounds=True)
+        return redirect("/?updated=1")
 
     # ------------------------------------------------------------ daily check
     @app.post("/plan/check")

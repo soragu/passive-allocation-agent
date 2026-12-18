@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>手动再平衡</title>
+  <style>
+    body { font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+           margin: 24px auto; max-width: 880px; padding: 0 16px; color: #1f2328; }
+    nav { font-size: 14px; margin-bottom: 18px; color: #656d76; }
+    nav a { color: #0969da; text-decoration: none; }
+    h1 { font-size: 22px; }
+    h2 { font-size: 17px; margin-top: 0; }
+    .card { border: 1px solid #d0d7de; border-radius: 8px; padding: 16px 18px; margin: 14px 0; }
+    .note { color: #656d76; font-size: 13px; }
+    .errors { background: #ffebe9; border: 1px solid #ff8182; padding: 8px 12px; border-radius: 6px; }
+    table { border-collapse: collapse; width: 100%; font-size: 14px; }
+    th, td { border-bottom: 1px solid #eaeef2; padding: 6px; text-align: left; }
+    th { color: #656d76; font-weight: 600; }
+    .code { color: #656d76; font-size: 12px; margin-left: 4px; }
+    button { padding: 8px 16px; border-radius: 6px; border: 1px solid #0969da;
+             background: #0969da; color: #fff; cursor: pointer; font-size: 14px; }
+  </style>
+</head>
+<body>
+<nav><a href="/">定投计划</a> · <a href="/valuation">宽基估值</a></nav>
+<h1>手动再平衡</h1>
+
+{% if errors %}
+<div class="errors"><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+{% endif %}
+
+{% if preview.total is defined %}
+<section class="card">
+  <h2>平衡后的资金分布</h2>
+  <p>计划内资产（现金 + 计划基金持仓市值）：<strong>{{ "%.2f"|format(preview.total) }}</strong> 元
+     （其中现金 {{ "%.2f"|format(preview.cash) }} 元）。</p>
+  <p class="note">按当前总资产的 40/10/50（桶内等权）；场内按 100 股、场外按份额。计划外的旧持仓不计入、也不动。</p>
+  <table>
+    <thead>
+      <tr><th>桶</th><th>基金</th><th>当前份额</th><th>目标份额</th>
+          <th>差额份额</th><th>差额金额（元）</th></tr>
+    </thead>
+    <tbody>
+      {% for r in preview.rows %}
+      <tr>
+        <td>{{ r.bucket_label }}</td>
+        <td>{{ r.name }}<span class="code">{{ r.symbol }}</span></td>
+        <td>{{ "%.2f"|format(r.current_shares) }}</td>
+        <td>{{ "%.2f"|format(r.target_shares) }}</td>
+        <td>{{ "%.2f"|format(r.delta_shares) }}</td>
+        <td>{{ "%.2f"|format(r.delta_amount) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <h3>买卖清单</h3>
+  {% if preview.trades %}
+  <ul>
+    {% for t in preview.trades %}
+    <li>{% if t.action == 'buy' %}买入{% else %}卖出{% endif %}
+        {{ t.symbol }} {{ "%.2f"|format(t.shares) }} 股 @ {{ "%.3f"|format(t.price) }}</li>
+    {% endfor %}
+  </ul>
+  <p>预计剩余现金：<strong>{{ "%.2f"|format(preview.cash_after) }}</strong> 元</p>
+  {% else %}
+  <p class="note">当前已在目标分布，无需交易。</p>
+  {% endif %}
+
+  {% if not errors %}
+  <form method="post" action="/plan/rebalance/confirm">
+    <button type="submit">确认再平衡（结束全部进行中的轮次）</button>
+  </form>
+  <p class="note">确认后生成待确认的再平衡买卖建议，逐笔成交确认；所有进行中的轮次立即结束。</p>
+  {% endif %}
+</section>
+{% endif %}
+
+<p><a href="/">返回计划页</a></p>
+</body>
+</html>

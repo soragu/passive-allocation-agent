@@ -116,6 +116,12 @@ class Repo:
             cur.execute("SELECT SYMBOL, SHARES FROM HOLDINGS")
             return {str(r[0]): float(r[1]) for r in cur}
 
+    def account_cash(self) -> float:
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT CASH_BALANCE FROM ACCOUNT WHERE ID = 1")
+            row = cur.fetchone()
+            return float(row[0]) if row else 0.0
+
     def plan_fund_symbols(self) -> set[str]:
         """所有计划里选中的标的（用于估值页的「我的配置」标记）。"""
         with self.conn.cursor() as cur:
@@ -382,15 +388,22 @@ class Repo:
             return [dict(zip(cols, r)) for r in cur]
 
     def add_suggestions(self, plan_id: int, suggestions=None, levels=None,
-                        round_updates=None) -> int:
+                        round_updates=None, close_rounds: bool = False) -> int:
         """把一次检查产生的建议、已触发档位与轮次更新落库（同一事务）。"""
         suggestions = suggestions or []
         levels = levels or []
         round_updates = round_updates or []
-        if not suggestions and not levels and not round_updates:
+        if not suggestions and not levels and not round_updates and not close_rounds:
             return 0
         try:
             with self.conn.cursor() as cur:
+                if close_rounds:
+                    cur.execute("""
+                        UPDATE STRATEGY_ROUND
+                           SET STATUS = 'closed', ENDED_ON = TRUNC(SYSDATE),
+                               ORIGINAL_SHARES = NULL, TP_RULE = NULL
+                         WHERE PLAN_ID = :p AND STATUS = 'active'
+                    """, dict(p=int(plan_id)))
                 for upd in round_updates:
                     sets: list[str] = []
                     params: dict = dict(round_id=int(upd["round_id"]))

@@ -72,6 +72,7 @@
       {% if plan.status == 'active' %}
         <form method="post" action="/plan/pause"><button type="submit" class="ghost">暂停</button></form>
         <form method="post" action="/plan/end"><button type="submit" class="ghost">结束计划</button></form>
+        <a class="btn" href="/plan/rebalance">手动再平衡</a>
       {% elif plan.status == 'paused' %}
         <form method="post" action="/plan/resume"><button type="submit">恢复</button></form>
         <form method="post" action="/plan/end"><button type="submit" class="ghost">结束计划</button></form>
