@@ -1,6 +1,6 @@
-# Register a Windows Scheduled Task for the passive-allocation scheduler.
-# Runs Monday-Friday at 18:00 (after market close). The scheduler itself
-# decides whether today is a trading day and whether anything is due.
+# Register a Windows Scheduled Task for the passive-allocation daily plan check.
+# Runs Monday-Friday at 18:00 (after market close). The entry itself decides
+# whether today is a trading day and only creates suggestions when triggered.
 #
 # Usage (run in the project root):
 #   .\scripts\install_schedule.ps1
@@ -14,7 +14,7 @@ param(
 )
 
 $root = Split-Path -Parent $PSScriptRoot
-$script = Join-Path $root "src\schedule.py"
+$script = Join-Path $root "src\plan_run.py"
 if (-not (Test-Path -LiteralPath $script)) {
     throw "missing: $script"
 }
@@ -28,6 +28,6 @@ $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable `
 
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger `
     -Settings $settings -Force `
-    -Description "Passive allocation: monthly check, DCA due reminder, half-year fallback"
+    -Description "Passive allocation: daily plan check (start / pyramid / DCA / take-profit) and push"
 
 Write-Host "registered task: $TaskName at $At (Mon-Fri)"
