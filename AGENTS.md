@@ -1,4 +1,4 @@
-# AGENTS.md — 工作规则
+﻿# AGENTS.md — 工作规则
 
 > 文件名用 `AGENTS.md`（行业惯例，agent 会自动读取）。Windows 文件系统大小写不敏感，写成 `agent.md` 指向的是同一个文件。
 
