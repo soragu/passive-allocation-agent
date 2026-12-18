@@ -68,10 +68,26 @@
     <p>开始条件：每只偏股基金对应指数的综合分位 ≤
        {{ "%.0f"|format(plan.start_pct * 100) }}%（低估）时各自开始。</p>
     <p class="note">计划总资金创建后不可修改。</p>
+    <div style="display:flex; gap:10px; margin-top:10px">
+      {% if plan.status == 'active' %}
+        <form method="post" action="/plan/pause"><button type="submit" class="ghost">暂停</button></form>
+        <form method="post" action="/plan/end"><button type="submit" class="ghost">结束计划</button></form>
+      {% elif plan.status == 'paused' %}
+        <form method="post" action="/plan/resume"><button type="submit">恢复</button></form>
+        <form method="post" action="/plan/end"><button type="submit" class="ghost">结束计划</button></form>
+      {% elif plan.status == 'ended' %}
+        <a class="btn" href="/plan/new">开始新计划</a>
+      {% endif %}
+    </div>
+    {% if plan.status == 'active' %}
     <form method="post" action="/plan/check" style="margin-top:10px">
       <button type="submit">运行检查（手动）</button>
       <span class="note">按最新交易日数据检查一次；非交易日空跑。</span>
     </form>
+    {% endif %}
+    {% if plan.status == 'ended' %}
+    <p class="note">已结束的计划只读；持仓保留。可点击「开始新计划」创建新计划。</p>
+    {% endif %}
   </section>
 
   <section class="card">

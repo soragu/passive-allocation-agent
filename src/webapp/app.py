@@ -249,6 +249,10 @@ def create_app(repo, valuation_provider=None, catalog_provider=None,
         except Exception as e:  # noqa: BLE001
             return None, f"行情/估值数据不可用：{type(e).__name__}: {e}"
 
+    def open_plan():
+        p = repo.latest_plan()
+        return p if p is not None and p.get("status") in ("active", "paused") else None
+
     def render_wizard(step, state, errors, **kw):
         return _render_wizard(step, state, errors, start_pct=start_pct, **kw)
 
@@ -318,13 +322,13 @@ def create_app(repo, valuation_provider=None, catalog_provider=None,
     # ------------------------------------------------------------ wizard
     @app.get("/plan/new")
     def plan_new():
-        if repo.latest_plan() is not None:
+        if open_plan() is not None:
             return redirect("/")
         return render_wizard(1, {}, [])
 
     @app.post("/plan/new")
     def plan_new_post():
-        if repo.latest_plan() is not None:
+        if open_plan() is not None:
             return redirect("/")
         form = request.form
         try:
@@ -413,8 +417,11 @@ def create_app(repo, valuation_provider=None, catalog_provider=None,
     # ------------------------------------------------------------ trades
     @app.post("/plan/trades/<int:trade_id>")
     def trade_action(trade_id: int):
-        if repo.latest_plan() is None:
+        plan = repo.latest_plan()
+        if plan is None:
             return redirect("/")
+        if plan.get("status") == "ended":
+            return render_plan(error="计划已结束，不能修改"), 400
         action = (request.form.get("action") or "").strip()
         if action == "skip":
             try:
@@ -433,6 +440,28 @@ def create_app(repo, valuation_provider=None, catalog_provider=None,
             except TradeError as e:
                 return render_plan(error=str(e)), 400
             return redirect("/?updated=1")
+        return redirect("/")
+
+    # ------------------------------------------------------------ lifecycle
+    @app.post("/plan/pause")
+    def plan_pause():
+        plan = repo.latest_plan()
+        if plan is not None and plan.get("status") == "active":
+            repo.set_plan_status(plan["plan_id"], "paused")
+        return redirect("/")
+
+    @app.post("/plan/resume")
+    def plan_resume():
+        plan = repo.latest_plan()
+        if plan is not None and plan.get("status") == "paused":
+            repo.set_plan_status(plan["plan_id"], "active")
+        return redirect("/")
+
+    @app.post("/plan/end")
+    def plan_end():
+        plan = repo.latest_plan()
+        if plan is not None and plan.get("status") in ("active", "paused"):
+            repo.set_plan_status(plan["plan_id"], "ended")
         return redirect("/")
 
     # ------------------------------------------------------------ daily check
