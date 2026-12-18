@@ -152,12 +152,19 @@ class FakeRepo:
         ids = {r["round_id"] for r in self.rounds}
         return [dict(l) for l in self.level_rows if l["round_id"] in ids]
 
+    def holdings_map(self):
+        return dict(self.holdings)
+
     def add_suggestions(self, plan_id, suggestions=None, levels=None, round_updates=None):
         for upd in round_updates or []:
             for r in self.rounds:
                 if r["round_id"] == int(upd["round_id"]):
                     if upd.get("next_dca_on"):
                         r["next_dca_on"] = upd["next_dca_on"]
+                    if upd.get("original_shares") is not None:
+                        r["original_shares"] = upd["original_shares"]
+                    if upd.get("tp_rule"):
+                        r["tp_rule"] = upd["tp_rule"]
         for lv in levels or []:
             self.level_rows.append(dict(
                 id=len(self.level_rows) + 1, round_id=int(lv["round_id"]),
@@ -191,10 +198,21 @@ class FakeRepo:
                  exec_on=date.today().isoformat(), status="confirmed")
         if t["kind"] == "initial" and t["bucket"] == "equity":
             self._rseq += 1
+            t["round_id"] = self._rseq
             self.rounds.append(dict(
                 round_id=self._rseq, plan_id=t["plan_id"], symbol=t["symbol"],
                 started_on=date.today().isoformat(), base_price=float(exec_price),
                 original_shares=None, tp_rule=None, next_dca_on=None, status="active"))
+        if t["action"] == "sell" and t.get("round_id") is not None:
+            rem = 0.0
+            for x in self.trade_rows:
+                if x.get("round_id") == t["round_id"] and x["status"] == "confirmed":
+                    d = float(x.get("exec_shares") or 0)
+                    rem += -d if x.get("action") == "sell" else d
+            if rem <= 1e-9:
+                for r in self.rounds:
+                    if r["round_id"] == t["round_id"]:
+                        r["status"] = "closed"
 
     def skip_trade(self, trade_id):
         t = next((x for x in self.trade_rows if x["id"] == trade_id), None)

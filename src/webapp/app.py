@@ -287,9 +287,13 @@ def create_app(repo, valuation_provider=None, catalog_provider=None,
                         t["amount"] = None
                     history.append(t)
             by_round: dict[int, list[float]] = {}
+            tp_by_round: dict[int, list[float]] = {}
             for lv in repo.round_levels(plan["plan_id"]):
                 if lv.get("kind") == "pyramid":
                     by_round.setdefault(int(lv["round_id"]), []).append(
+                        float(lv["level_pct"]))
+                elif lv.get("kind") == "tp":
+                    tp_by_round.setdefault(int(lv["round_id"]), []).append(
                         float(lv["level_pct"]))
             round_by_symbol = {r["symbol"]: r for r in repo.active_rounds(plan["plan_id"])}
             equity_rows = [row for row in rows if row.get("bucket") == "equity"]
@@ -303,6 +307,7 @@ def create_app(repo, valuation_provider=None, catalog_provider=None,
                                            active=False, weekly=weekly_each))
                 else:
                     lvls = sorted(set(by_round.get(int(rd["round_id"]), [])))
+                    tps = tp_by_round.get(int(rd["round_id"]), [])
                     round_rows.append(dict(
                         symbol=row["symbol"], name=row["name"], active=True,
                         base_price=float(rd["base_price"]),
@@ -310,7 +315,11 @@ def create_app(repo, valuation_provider=None, catalog_provider=None,
                         levels_text="、".join(
                             f"-{int(round(x * 100))}%" for x in lvls) or "—",
                         next_dca_on=rd.get("next_dca_on"),
-                        weekly=weekly_each))
+                        weekly=weekly_each,
+                        tp_rule_label={"target": "目标止盈", "valuation": "估值止盈"}
+                        .get(rd.get("tp_rule"), "未触发"),
+                        tp_text="、".join(
+                            f"卖 {int(round(x * 100))}%" for x in tps) or "—"))
         return render_template(
             "plan.html", plan=plan, rows=rows, pending=pending, history=history,
             error=error, notices=notices or [], round_rows=round_rows,
@@ -487,7 +496,10 @@ def create_app(repo, valuation_provider=None, catalog_provider=None,
         result = evaluate_daily(
             plan=plan, funds=funds, rounds=repo.active_rounds(plan_id),
             levels=repo.round_levels(plan_id),
-            pending_initial=pending_initial, market=market)
+            pending_initial=pending_initial, market=market,
+            holdings=repo.holdings_map(),
+            confirmed_trades=[t for t in repo.trades(plan_id)
+                              if t.get("status") == "confirmed"])
         if result["skipped"]:
             return render_plan(notices=[result["reason"]])
         suggestions = result["suggestions"]

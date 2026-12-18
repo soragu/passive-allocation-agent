@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
-from trades import suggest_buy_shares
+from trades import suggest_buy_shares, suggest_sell_shares
 
 PYRAMID_LEVELS = ((0.08, 1), (0.16, 2), (0.24, 3), (0.32, 2), (0.40, 2))
 EPS = 1e-9
@@ -24,7 +24,8 @@ def _iso_date(value):
     return str(value)[:10]
 
 
-def evaluate_daily(*, plan, funds, rounds, levels, pending_initial, market) -> dict:
+def evaluate_daily(*, plan, funds, rounds, levels, pending_initial, market,
+                   holdings=None, confirmed_trades=None) -> dict:
     """执行一次日检，返回 {skipped, reason, suggestions, levels, errors}。
 
     - 非交易日 / 今日行情未更新 → skipped（不产生任何建议）；
@@ -38,20 +39,23 @@ def evaluate_daily(*, plan, funds, rounds, levels, pending_initial, market) -> d
     data_date = market.get("data_date")
     if not data_date or not run_date:
         return {"skipped": True, "reason": "缺少交易日数据，未执行检查",
-                "suggestions": [], "levels": [], "errors": []}
+                "suggestions": [], "levels": [], "round_updates": [], "errors": []}
     if run_date != data_date:
         return {"skipped": True,
                 "reason": f"非交易日或今日行情未更新（最新交易日 {data_date}），未执行检查",
-                "suggestions": [], "levels": [], "errors": []}
+                "suggestions": [], "levels": [], "round_updates": [], "errors": []}
 
     prices = market.get("prices") or {}
     scores = market.get("scores") or {}
     round_by_symbol = {r["symbol"]: r for r in (rounds or [])}
     triggered: dict[int, set[float]] = {}
+    tp_by_round: dict[int, list[dict]] = {}
     for lv in (levels or []):
         if lv.get("kind") == "pyramid":
             triggered.setdefault(int(lv["round_id"]), set()).add(
                 round(float(lv["level_pct"]), 4))
+        elif lv.get("kind") == "tp":
+            tp_by_round.setdefault(int(lv["round_id"]), []).append(lv)
     pending_initial = set(pending_initial or ())
     start_pct = float(plan.get("start_pct", 0.30))
     high_pct = float(plan.get("high_pct", 0.70))
@@ -134,6 +138,68 @@ def evaluate_daily(*, plan, funds, rounds, levels, pending_initial, market) -> d
                 suggestions.append(dict(
                     symbol=symbol, name=name, bucket="equity", action="buy",
                     kind="dca", shares=shares, price=price, round_id=round_id))
+
+        # 止盈：同一轮先到先执行（同日首次同时满足 → 目标止盈优先）；
+        # 首次触发时冻结 S0（已确认 initial + 已确认 dca，不含金字塔）与止盈规则；
+        # 之后以上一次触发价为基准，每 +5% 卖 S0 的 10%。
+        held = float((holdings or {}).get(symbol, 0) or 0)
+        round_held = 0.0
+        for t in (confirmed_trades or []):
+            if t.get("round_id") is not None and int(t["round_id"]) == round_id:
+                delta = float(t.get("exec_shares") or 0)
+                round_held += -delta if t.get("action") == "sell" else delta
+        held = min(held, max(round_held, 0.0))
+        tp_levels = tp_by_round.get(round_id, [])
+        tp_rule = round_row.get("tp_rule")
+        if tp_rule:
+            if tp_levels:
+                last_price = float(tp_levels[-1]["price"])
+                if price >= last_price * 1.05 - EPS:
+                    s0 = float(round_row.get("original_shares") or 0)
+                    shares = suggest_sell_shares(s0, 0.10, held, venue)
+                    if shares is None:
+                        errors.append(
+                            f"{symbol}（{name}）止盈份额不足一手，未生成建议")
+                    else:
+                        suggestions.append(dict(
+                            symbol=symbol, name=name, bucket="equity",
+                            action="sell", kind="tp", shares=shares, price=price,
+                            round_id=round_id, level_pct=0.10))
+                        new_levels.append(dict(
+                            round_id=round_id, kind="tp", level_pct=0.10,
+                            price=price, shares=shares))
+        else:
+            target_cond = price >= base * 1.30 - EPS
+            valuation_cond = score >= high_pct - EPS
+            if target_cond or valuation_cond:
+                rule = "target" if target_cond else "valuation"
+                ratio = 0.50 if rule == "target" else 0.20
+                s0 = 0.0
+                for t in (confirmed_trades or []):
+                    if (t.get("status") == "confirmed"
+                            and t.get("round_id") is not None
+                            and int(t["round_id"]) == round_id
+                            and t.get("kind") in ("initial", "dca")):
+                        s0 += float(t.get("exec_shares") or 0)
+                if s0 <= 0:
+                    errors.append(
+                        f"{symbol}（{name}）缺少已确认的原始仓位，无法触发止盈")
+                else:
+                    shares = suggest_sell_shares(s0, ratio, held, venue)
+                    if shares is None:
+                        errors.append(
+                            f"{symbol}（{name}）止盈份额不足一手，未生成建议")
+                    else:
+                        suggestions.append(dict(
+                            symbol=symbol, name=name, bucket="equity",
+                            action="sell", kind="tp", shares=shares, price=price,
+                            round_id=round_id, level_pct=ratio))
+                        new_levels.append(dict(
+                            round_id=round_id, kind="tp", level_pct=ratio,
+                            price=price, shares=shares))
+                        round_updates.append(dict(
+                            round_id=round_id, original_shares=s0,
+                            tp_rule=rule))
 
         seen = triggered.get(round_id, set())
         for level_pct, units in PYRAMID_LEVELS:

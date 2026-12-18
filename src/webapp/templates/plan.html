@@ -118,8 +118,9 @@
     {% if round_rows %}
     <table>
       <thead>
-        <tr><th>基金</th><th>状态</th><th>基准价 P0</th>
-            <th>已触发档位</th><th>周定投（元/周）</th><th>下次定投日</th></tr>
+        <tr><th>基金</th><th>状态</th><th>基准价 P0</th><th>已触发档位</th>
+            <th>止盈规则</th><th>已触发止盈</th>
+            <th>周定投（元/周）</th><th>下次定投日</th></tr>
       </thead>
       <tbody>
         {% for r in round_rows %}
@@ -128,6 +129,8 @@
           <td>{% if r.active %}进行中{% else %}未开始（等待低估）{% endif %}</td>
           <td>{% if r.active %}{{ "%.3f"|format(r.base_price) }}{% else %}—{% endif %}</td>
           <td>{% if r.active %}{{ r.levels_text }}{% else %}—{% endif %}</td>
+          <td>{% if r.active %}{{ r.tp_rule_label }}{% else %}—{% endif %}</td>
+          <td>{% if r.active %}{{ r.tp_text }}{% else %}—{% endif %}</td>
           <td>{{ "%.2f"|format(r.weekly) }}</td>
           <td>{% if r.active and r.next_dca_on is not none %}{{ r.next_dca_on }}{% else %}—{% endif %}</td>
         </tr>
