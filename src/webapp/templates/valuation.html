@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <title>宽基估值</title>
+  <style>
+    body { font-family: system-ui, "Microsoft YaHei", sans-serif; margin: 24px; max-width: 1150px; }
+    nav { margin-bottom: 8px; }
+    .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+               margin: 10px 0; padding: 8px; border: 1px solid #ddd; border-radius: 4px; }
+    .filters label { font-size: 13px; }
+    .note { color: #666; font-size: 13px; }
+    .errors { color: #b00020; border: 1px solid #b00020; padding: 8px 12px; margin: 8px 0; }
+    details.index { border: 1px solid #ddd; margin: 6px 0; padding: 6px 8px; border-radius: 4px; }
+    summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 10px;
+              align-items: baseline; font-size: 14px; }
+    .iname { font-weight: 600; min-width: 72px; }
+    .label-低估 { color: #0a7a2f; font-weight: 600; }
+    .label-适中 { color: #555; font-weight: 600; }
+    .label-高估 { color: #b00020; font-weight: 600; }
+    .label-数据不足 { color: #999; }
+    .flag { font-size: 12px; color: #b00020; border: 1px dashed #b00020;
+            padding: 0 4px; border-radius: 3px; }
+    .hint { color: #777; font-size: 12px; }
+    table.veh-table { border-collapse: collapse; width: 100%; margin: 6px 0 12px; }
+    table.veh-table th, table.veh-table td { border: 1px solid #ccc;
+        padding: 3px 6px; text-align: left; font-size: 13px; }
+    .badge { font-size: 12px; color: #0a7a2f; margin-right: 4px; }
+    h3 { margin: 10px 0 2px; font-size: 14px; }
+  </style>
+</head>
+<body>
+<nav><a href="{{ url_for('index') }}">录入</a> · <strong>宽基估值</strong></nav>
+<h1>宽基估值</h1>
+{% if view.data_date %}<p>数据日期：{{ view.data_date }}</p>{% endif %}
+<p class="note">分位是历史统计，不预测涨跌，不构成投资建议；标的按基金名称匹配，可能有少量误配。</p>
+{% if view.errors %}
+<div class="errors">{% for e in view.errors %}<div>{{ e }}</div>{% endfor %}</div>
+{% endif %}
+
+<div class="filters">
+  <label>指数搜索 <input id="idx-q" placeholder="名称/代码"></label>
+  <label>分组
+    <select id="idx-group">
+      <option value="">全部</option>
+      {% for g in view.groups %}<option value="{{ g.name }}">{{ g.name }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>估值
+    <select id="idx-va">
+      <option value="">全部</option>
+      <option value="低估">低估</option>
+      <option value="适中">适中</option>
+      <option value="高估">高估</option>
+      <option value="数据不足">数据不足</option>
+    </select>
+  </label>
+  <label>排序
+    <select id="idx-sort">
+      <option value="order">配置顺序</option>
+      <option value="score">综合分位</option>
+      <option value="pepct">PE 分位</option>
+      <option value="pbpct">PB 分位</option>
+      <option value="name">名称</option>
+    </select>
+  </label>
+</div>
+
+<div class="filters">
+  <label>标的搜索 <input id="veh-q" placeholder="代码/名称"></label>
+  <label>场内外
+    <select id="f-place">
+      <option value="">全部</option>
+      <option value="etf">场内 ETF</option>
+      <option value="fund">场外基金</option>
+    </select>
+  </label>
+  <label>分类
+    <select id="f-cat">
+      <option value="">全部</option>
+      <option value="股票型">股票型</option>
+      <option value="海外股票型">海外股票型</option>
+      <option value="债券型">债券型</option>
+      <option value="其他">其他</option>
+    </select>
+  </label>
+  <label>份额
+    <select id="f-class">
+      <option value="">全部</option>
+      <option value="A">A</option>
+      <option value="C">C</option>
+      <option value="E">E</option>
+      <option value="I">I</option>
+      <option value="Y">Y</option>
+      <option value="T">T</option>
+      <option value="其他">其他</option>
+    </select>
+  </label>
+  <label>联接
+    <select id="f-linked">
+      <option value="">全部</option>
+      <option value="1">ETF 联接</option>
+      <option value="0">非联接</option>
+    </select>
+  </label>
+  <label>最小规模
+    <select id="f-size">
+      <option value="">全部</option>
+      <option value="5">≥5 亿</option>
+      <option value="10">≥10 亿</option>
+      <option value="50">≥50 亿</option>
+      <option value="100">≥100 亿</option>
+    </select>
+  </label>
+  <label>我的配置
+    <select id="f-mine">
+      <option value="">全部</option>
+      <option value="target">目标配置中</option>
+      <option value="holding">持仓中</option>
+    </select>
+  </label>
+  <label>排序
+    <select id="veh-sort">
+      <option value="code">代码</option>
+      <option value="name">名称</option>
+      <option value="price">价格/净值</option>
+      <option value="size">规模</option>
+    </select>
+  </label>
+</div>
+
+{% for g in view.groups %}
+<section class="group" data-group="{{ g.name }}">
+  <h2>{{ g.name }}</h2>
+  {% for idx in g.indices %}
+  <details class="index" data-code="{{ idx.code }}" data-name="{{ idx.name }}"
+           data-group="{{ idx.group }}" data-label="{{ idx.label }}"
+           data-order="{{ idx.order }}"
+           data-score="{{ idx.score if idx.score is not none else '' }}"
+           data-pepct="{{ idx.pe_pct if idx.pe_pct is not none else '' }}"
+           data-pbpct="{{ idx.pb_pct if idx.pb_pct is not none else '' }}">
+    <summary>
+      <span class="iname">{{ idx.name }}</span>
+      <span>PE {{ "%.2f"|format(idx.pe) if idx.pe is not none else "—" }}</span>
+      <span>PE分位 {{ "%.0f%%"|format(idx.pe_pct * 100) if idx.pe_pct is not none else "—" }}</span>
+      <span>PB {{ "%.2f"|format(idx.pb) if idx.pb is not none else "—" }}</span>
+      <span>PB分位 {{ "%.0f%%"|format(idx.pb_pct * 100) if idx.pb_pct is not none else "—" }}</span>
+      <span>综合 {{ "%.1f%%"|format(idx.score * 100) if idx.score is not none else "—" }}</span>
+      <span class="label-{{ idx.label }}">{{ idx.label }}</span>
+      {% for f in idx.flags %}<span class="flag">{{ f }}</span>{% endfor %}
+      <span>股息率 {{ "%.2f%%"|format(idx.dividend * 100) if idx.dividend is not none else "—" }}</span>
+      <span>样本起点 {{ idx.begin or "—" }}</span>
+      {% if idx.data_date %}<span class="hint">数据日期 {{ idx.data_date }}</span>{% endif %}
+    </summary>
+
+    <h3>场内 ETF（{{ idx.etfs|length }}）</h3>
+    {% if idx.etfs %}
+    <table class="veh-table">
+      <thead><tr><th>代码</th><th>名称</th><th>现价</th><th>规模(亿)</th><th>分类</th><th>份额</th><th>我的</th></tr></thead>
+      <tbody>
+      {% for v in idx.etfs %}
+      <tr class="veh" data-place="etf" data-code="{{ v.code }}" data-name="{{ v.name }}"
+          data-price="{{ v.price if v.price is not none else '' }}"
+          data-size="{{ v.size if v.size is not none else '' }}"
+          data-cat="{{ v.category }}" data-share-class="{{ v.share_class }}"
+          data-linked="{{ 1 if v.linked else 0 }}"
+          data-target="{{ 1 if v.in_target else 0 }}"
+          data-holding="{{ 1 if v.in_holdings else 0 }}">
+        <td>{{ v.code }}</td>
+        <td>{{ v.name }}</td>
+        <td>{{ "%.3f"|format(v.price) if v.price is not none else "—" }}</td>
+        <td>{{ "%.1f"|format(v.size) if v.size is not none else "—" }}</td>
+        <td>{{ v.category }}</td>
+        <td>{{ v.share_class }}</td>
+        <td>{% if v.in_target %}<span class="badge">目标</span>{% endif %}{% if v.in_holdings %}<span class="badge">持仓</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="hint">无匹配</p>
+    {% endif %}
+
+    <h3>场外指数基金（{{ idx.funds|length }}）</h3>
+    {% if idx.funds %}
+    <table class="veh-table">
+      <thead><tr><th>代码</th><th>名称</th><th>单位净值</th><th>净值日期</th><th>分类</th><th>份额</th><th>联接</th><th>我的</th></tr></thead>
+      <tbody>
+      {% for v in idx.funds %}
+      <tr class="veh" data-place="fund" data-code="{{ v.code }}" data-name="{{ v.name }}"
+          data-price="{{ v.price if v.price is not none else '' }}"
+          data-size=""
+          data-cat="{{ v.category }}" data-share-class="{{ v.share_class }}"
+          data-linked="{{ 1 if v.linked else 0 }}"
+          data-target="{{ 1 if v.in_target else 0 }}"
+          data-holding="{{ 1 if v.in_holdings else 0 }}">
+        <td>{{ v.code }}</td>
+        <td>{{ v.name }}</td>
+        <td>{{ "%.4f"|format(v.price) if v.price is not none else "—" }}</td>
+        <td>{{ v.date or "—" }}</td>
+        <td>{{ v.category }}</td>
+        <td>{{ v.share_class }}</td>
+        <td>{{ "是" if v.linked else "否" }}</td>
+        <td>{% if v.in_target %}<span class="badge">目标</span>{% endif %}{% if v.in_holdings %}<span class="badge">持仓</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="hint">无匹配</p>
+    {% endif %}
+  </details>
+  {% endfor %}
+</section>
+{% endfor %}
+
+<script>
+(function () {
+  var idxQ = document.getElementById('idx-q');
+  var idxGroup = document.getElementById('idx-group');
+  var idxVa = document.getElementById('idx-va');
+  var idxSort = document.getElementById('idx-sort');
+  var vehQ = document.getElementById('veh-q');
+  var fPlace = document.getElementById('f-place');
+  var fCat = document.getElementById('f-cat');
+  var fClass = document.getElementById('f-class');
+  var fLinked = document.getElementById('f-linked');
+  var fSize = document.getElementById('f-size');
+  var fMine = document.getElementById('f-mine');
+  var vehSort = document.getElementById('veh-sort');
+
+  function applyIndexFilters() {
+    var q = idxQ.value.trim().toLowerCase();
+    var grp = idxGroup.value;
+    var va = idxVa.value;
+    document.querySelectorAll('details.index').forEach(function (el) {
+      var ok = true;
+      if (q && el.dataset.name.toLowerCase().indexOf(q) < 0 &&
+          el.dataset.code.toLowerCase().indexOf(q) < 0) ok = false;
+      if (grp && el.dataset.group !== grp) ok = false;
+      if (va && el.dataset.label !== va) ok = false;
+      el.style.display = ok ? '' : 'none';
+    });
+    document.querySelectorAll('section.group').forEach(function (sec) {
+      var any = Array.prototype.some.call(
+        sec.querySelectorAll('details.index'),
+        function (el) { return el.style.display !== 'none'; });
+      sec.style.display = any ? '' : 'none';
+    });
+  }
+
+  function applyVehFilters() {
+    var q = vehQ.value.trim().toLowerCase();
+    var place = fPlace.value;
+    var cat = fCat.value;
+    var cls = fClass.value;
+    var linked = fLinked.value;
+    var size = parseFloat(fSize.value || '0');
+    var mine = fMine.value;
+    document.querySelectorAll('tr.veh').forEach(function (tr) {
+      var ok = true;
+      if (q && tr.dataset.name.toLowerCase().indexOf(q) < 0 &&
+          tr.dataset.code.indexOf(q) < 0) ok = false;
+      if (place && tr.dataset.place !== place) ok = false;
+      if (cat && tr.dataset.cat !== cat) ok = false;
+      if (cls && tr.dataset.shareClass !== cls) ok = false;
+      if (linked && tr.dataset.linked !== linked) ok = false;
+      if (size > 0) {
+        var s = parseFloat(tr.dataset.size || '0');
+        if (!(s >= size)) ok = false;
+      }
+      if (mine === 'target' && tr.dataset.target !== '1') ok = false;
+      if (mine === 'holding' && tr.dataset.holding !== '1') ok = false;
+      tr.style.display = ok ? '' : 'none';
+    });
+  }
+
+  function sortIndices() {
+    var key = idxSort.value;
+    document.querySelectorAll('section.group').forEach(function (sec) {
+      var items = Array.prototype.slice.call(sec.querySelectorAll('details.index'));
+      items.sort(function (a, b) {
+        if (key === 'name') return a.dataset.name.localeCompare(b.dataset.name, 'zh');
+        if (key === 'order') return (+a.dataset.order) - (+b.dataset.order);
+        var av = parseFloat(a.dataset[key]);
+        var bv = parseFloat(b.dataset[key]);
+        if (isNaN(av)) av = Infinity;
+        if (isNaN(bv)) bv = Infinity;
+        return av - bv;
+      });
+      items.forEach(function (el) { sec.appendChild(el); });
+    });
+  }
+
+  function sortVehicles() {
+    var key = vehSort.value;
+    document.querySelectorAll('table.veh-table').forEach(function (tbl) {
+      var tbody = tbl.querySelector('tbody');
+      if (!tbody) return;
+      var rows = Array.prototype.slice.call(tbody.querySelectorAll('tr.veh'));
+      rows.sort(function (a, b) {
+        if (key === 'code' || key === 'name') {
+          return (a.dataset[key] || '').localeCompare(b.dataset[key] || '', 'zh');
+        }
+        var av = parseFloat(a.dataset[key]);
+        var bv = parseFloat(b.dataset[key]);
+        if (isNaN(av)) av = Infinity;
+        if (isNaN(bv)) bv = Infinity;
+        return av - bv;
+      });
+      rows.forEach(function (r) { tbody.appendChild(r); });
+    });
+  }
+
+  [idxQ, idxGroup, idxVa].forEach(function (el) { el.addEventListener('input', applyIndexFilters); });
+  idxSort.addEventListener('change', sortIndices);
+  [vehQ, fPlace, fCat, fClass, fLinked, fSize, fMine].forEach(function (el) {
+    el.addEventListener('input', applyVehFilters);
+  });
+  vehSort.addEventListener('change', sortVehicles);
+})();
+</script>
+</body>
+</html>
