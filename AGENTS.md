@@ -92,6 +92,8 @@ git switch -c issue/02-oracle-persistence
 | `pytest` 不存在 | 环境未安装 | 测试用标准库运行器（每个 `tests/test_*.py` 自带 `__main__`） |
 | `tempfile` 写文件报 `PermissionError` | 沙箱不允许写 AppData 临时目录 | 测试的临时文件放在仓库 `runs/` 下 |
 | `ORA-03050 invalid identifier: "LEVEL" is a reserved word` | 列名用了 Oracle 保留字（`LEVEL`） | 列名改成 `LEVEL_PCT`（`STRATEGY_LEVEL` 表同理注意） |
+| `ORA-01745 invalid host/bind variable name` | MERGE 里同名命名绑定（`:add`）出现两次 | 用不同绑定名（`:add_upd` / `:add_ins`） |
+| `TypeError: int() argument ... not 'list'`（`RETURNING` 取值） | oracledb 的 `var.getvalue()` 返回 list | `int(pid.getvalue()[0])` |
 
 ## 七、当前进度
 
