@@ -187,6 +187,49 @@ def test_build_view():
     assert "588000" not in all_etf          # 不在配置范围
 
 
+def test_gold_group_matching_and_missing_valuation():
+    cfg = [{"code": "GOLD", "name": "黄金（上海金 / Au99.99）", "group": "黄金",
+            "include": ["上海金", "黄金"],
+            "exclude": ["股票", "黄金股", "产业", "矿业", "有色", "资源", "稀有",
+                        "金融", "金科", "现金", "主题", "全球", "国际", "QDII",
+                        "LOF", "天天金"],
+            "extra_codes": ["518600", "518680", "159834"]}]
+    etf_rows = [
+        dict(code="518880", name="黄金ETF华安", price=7.523, mktcap=100.0),
+        dict(code="518600", name="金ETF广发", price=7.838, mktcap=100.0),
+        dict(code="159834", name="金ETF", price=7.87, mktcap=100.0),
+        dict(code="518860", name="上海金ETF建信", price=7.537, mktcap=100.0),
+        dict(code="517400", name="黄金股ETF国泰", price=1.289, mktcap=100.0),
+        dict(code="159321", name="黄金产业", price=1.249, mktcap=100.0),
+        dict(code="511670", name="华泰天天金ETF", price=100.0, mktcap=100.0),
+    ]
+    fund_rows = [
+        dict(code="000216", name="华安黄金ETF联接A", nav=2.7383, date="2026-12-18"),
+        dict(code="000218", name="国泰黄金ETF联接A", nav=2.8558, date="2026-12-18"),
+        dict(code="008986", name="广发上海金ETF联接A", nav=1.2, date="2026-12-18"),
+        dict(code="021673", name="国泰黄金股ETF联接A", nav=1.2022, date="2026-12-18"),
+        dict(code="021074", name="华夏中证沪深港黄金产业股票ETF发起式联接A",
+             nav=1.215, date="2026-12-18"),
+    ]
+    fund_types = {
+        "518880": "指数型-其他", "518600": "指数型-其他", "159834": "指数型-其他",
+        "518860": "指数型-其他", "517400": "指数型-股票", "159321": "指数型-股票",
+        "511670": "货币型-普通货币",
+        "000216": "指数型-其他", "000218": "指数型-其他", "008986": "指数型-其他",
+        "021673": "指数型-股票", "021074": "指数型-股票",
+    }
+    view = build_view(indices_cfg=cfg, valuation_rows=[], etf_rows=etf_rows,
+                      fund_rows=fund_rows, fund_types=fund_types)
+    assert [g["name"] for g in view["groups"]] == ["黄金"]
+    idx = view["groups"][0]["indices"][0]
+    assert idx["label"] == "暂无估值" and idx["score"] is None
+    names = {e["name"] for e in idx["etfs"]}
+    assert [e["code"] for e in idx["etfs"]] == ["159834", "518600", "518860", "518880"]
+    assert [f["code"] for f in idx["funds"]] == ["000216", "000218", "008986"]
+    assert "黄金股ETF国泰" not in names and "黄金产业" not in names
+    assert "华泰天天金ETF" not in names
+
+
 # ------------------------------------------------------------------ routes
 class FakeRepo:
     def holding_symbols(self):

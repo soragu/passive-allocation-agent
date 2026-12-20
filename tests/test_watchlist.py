@@ -116,6 +116,8 @@ def test_valuation_config_has_two_dividend_indices():
     cfg = yaml.safe_load((root / "config" / "settings.yaml").read_text(encoding="utf-8"))
     codes = {i["code"] for i in cfg["valuation"]["indices"]}
     assert {"SH000825", "SH000821"} <= codes
+    by = {i["code"]: i for i in cfg["valuation"]["indices"]}
+    assert by["GOLD"]["group"] == "黄金"
 
 
 if __name__ == "__main__":
