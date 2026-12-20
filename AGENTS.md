@@ -85,6 +85,7 @@ git switch -c issue/02-oracle-persistence
 | `Key is already in use` | 公钥已绑定其他 GitHub 账号 | 为当前账号生成新 key |
 | key 已加仍 `Permission denied (publickey)` | 私钥带 passphrase，`BatchMode` 无法解锁 | 去掉 passphrase 或用 ssh-agent |
 | `git push` 报 `couldn't create signal pipe` | 沙箱限制子进程管道 | 由用户在终端执行 push |
+| `git push` 长时间无输出卡住 | Windows OpenSSH `ssh-agent` 服务已停止（闲置后为 Manual） | `Start-Service ssh-agent`，用 `ssh-add -l` 确认 key 已加载，再 push；沙箱需允许命名管道 |
 | `.ps1` 无法加载（`UnauthorizedAccess`） | PowerShell 执行策略 | `Set-ExecutionPolicy -Scope Process Bypass` |
 | GitHub API `403 Resource not accessible by PAT` | token 没有 Issues 写权限 | 重新生成 fine-grained PAT，Issues = Read and write |
 | `ORA-00922` 出现在 `EXECUTE IMMEDIATE` | PL/SQL 动态 DDL + `q'[...]'` | 改成 SQL 文件普通语句 + Python 逐条执行并忽略 `ORA-00955` |
@@ -103,3 +104,4 @@ git switch -c issue/02-oracle-persistence
   - 新表 `WATCHLIST` / `PLAN` / `PLAN_FUND` / `STRATEGY_ROUND` / `STRATEGY_LEVEL` / `TRADE_RECORD` 已建成。
   - 待实施票（GitHub **#11–#19**，`ready-for-agent`）：#11 计划页与定投计划向导（**已完成，已合并**）；#12 初始买满与成交确认记账（**已完成，已合并**）；
     #13 偏股轮次：低估开始与金字塔（**已完成，已合并**）；#14 计划生命周期（**已完成，已合并**）；#15 周定投（**已完成，已合并**）；#16 止盈（**已完成，已合并**）；#17 手动再平衡（**已完成，已合并**）；#18 每日检查与推送（**已完成，已合并**）；#19 估值自选（**已完成，已合并**）。
+- 2026-12-21：宽基估值页新增「黄金」分组（上海金 / Au99.99，暂无估值；14 只场内黄金 ETF + 47 只场外联接 / 黄金基金；排除黄金股 / 产业 / 货币 ETF），计划选基口径未改（合并提交 `db40613`）。
