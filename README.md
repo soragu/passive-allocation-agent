@@ -71,7 +71,7 @@ docs/                  设计文档 + 规格 + 策略提案
    ```powershell
    python src\plan_run.py --no-push     # 只落库新建议
    python src\plan_run.py               # 落库并按需推送
-   .\scripts\install_schedule.ps1       # 注册 Windows 计划任务（工作日 18:00）
+   .\scripts\install_schedule.ps1       # 注册 Windows 计划任务（工作日 22:00，等蛋卷估值更新后再跑）
    ```
 
 ## 数据表（Oracle · ASHARE）

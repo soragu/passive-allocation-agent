@@ -1,6 +1,6 @@
 # Register a Windows Scheduled Task for the passive-allocation daily plan check.
-# Runs Monday-Friday at 18:00 (after market close). The entry itself decides
-# whether today is a trading day and only creates suggestions when triggered.
+# Runs Monday-Friday at 22:00 (蛋卷 index_eva 估值通常在晚间更新；18:00 容易读到上一交易日估值而跳过).
+# The entry itself decides whether today is a trading day and only creates suggestions when triggered.
 #
 # Usage (run in the project root):
 #   .\scripts\install_schedule.ps1
@@ -9,7 +9,7 @@
 
 param(
     [string]$TaskName = "PassiveAllocationScheduler",
-    [string]$At = "18:00",
+    [string]$At = "22:00",
     [string]$Python = ""
 )
 

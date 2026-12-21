@@ -88,7 +88,7 @@
 | `src/plan_run.py` | 每日检查 CLI 入口（Windows 计划任务调用；`--no-push` 只落库） |
 | `src/notify.py` | 双通道推送：PushPlus 主 + 企业微信机器人降级，重试 |
 | `src/webapp/` | Flask 本机 Web：计划页 `/`、向导 `/plan/new`、检查 `/plan/check`、生命周期、再平衡 `/plan/rebalance`、估值 `/valuation`、自选 `/valuation/watchlist` |
-| `scripts/` | `install_schedule.ps1`：注册工作日 18:00 运行 `src\plan_run.py` 的 Windows 计划任务 |
+| `scripts/` | `install_schedule.ps1`：注册工作日 22:00 运行 `src\plan_run.py` 的 Windows 计划任务（蛋卷估值晚间更新） |
 | `config/settings.yaml` | `valuation` 配置：23 个宽基指数 + 黄金分组、分组、名称匹配规则；估值缓存 TTL |
 | `sql/` | 建用户 / 建表脚本 |
 
@@ -172,7 +172,7 @@
 - 入口：`python src/plan_run.py`（交易日收盘后；`--no-push` 只落库不推）。
 - `daily.run_daily`：只对 active 计划；调用 `strategy.evaluate_daily`；落库建议 / 档位 / 轮次更新；返回 `new` 与 `errors`。
 - `daily.push_daily`：有新建议才聚合为一条消息；PushPlus 主、企业微信降级；都不成功返回 False。
-- Windows 任务：`scripts/install_schedule.ps1` 注册工作日 18:00 运行 `src\plan_run.py` 的计划任务（任务名默认 `PassiveAllocationScheduler`，可重复注册覆盖）；是否交易日由入口自己判断。
+- Windows 任务：`scripts/install_schedule.ps1` 注册工作日 22:00 运行 `src\plan_run.py` 的计划任务（任务名默认 `PassiveAllocationScheduler`，可重复注册覆盖）；是否交易日由入口自己判断。蛋卷 `index_eva` 的当日估值通常在晚间才更新，18:00 运行容易读到上一交易日估值而被日期校验跳过，因此默认放在 22:00。
 - 计划页手动检查 `POST /plan/check` 仍保留（仅 active；同样的规则与落库；不发推送）。
 - 自动调度不触发再平衡。
 
