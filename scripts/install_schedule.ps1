@@ -10,13 +10,20 @@
 param(
     [string]$TaskName = "PassiveAllocationScheduler",
     [string]$At = "18:00",
-    [string]$Python = "python"
+    [string]$Python = ""
 )
 
 $root = Split-Path -Parent $PSScriptRoot
 $script = Join-Path $root "src\plan_run.py"
 if (-not (Test-Path -LiteralPath $script)) {
     throw "missing: $script"
+}
+if (-not $Python) {
+    $cmd = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $cmd) {
+        throw "python not found on PATH; pass -Python <full path>"
+    }
+    $Python = $cmd.Source
 }
 
 $action = New-ScheduledTaskAction -Execute $Python `
@@ -30,4 +37,4 @@ Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger `
     -Settings $settings -Force `
     -Description "Passive allocation: daily plan check (start / pyramid / DCA / take-profit) and push"
 
-Write-Host "registered task: $TaskName at $At (Mon-Fri)"
+Write-Host "registered task: $TaskName at $At (Mon-Fri) -> $Python $script"
